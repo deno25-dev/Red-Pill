@@ -513,6 +513,12 @@ const App: React.FC = () => {
   useEffect(() => {
     if (appStatus !== 'ACTIVE') return;
 
+    // MANDATE 0.40.4: Persistence Silence (Kill-Switch)
+    // If ANY chart is playing back, we must FREEZE all disk I/O operations from this effect.
+    if (tabs.some(t => t.isReplayPlaying)) {
+        return;
+    }
+
     const saveTimeout = setTimeout(() => {
       const stateToSave = {
         tabs: tabs.map(t => ({
@@ -1177,8 +1183,12 @@ const App: React.FC = () => {
           }
       }
 
-      // 3. DO NOT CALL SETTABS. The ChartWorkspace will pick up changes via its own hooks or refs.
-      // NOTE: For the header price label, we rely on ChartWorkspace reading from liveTimeRef or a force update local to it.
+      // 3. Dispatch visual event for GhostHeader (Zero-React update)
+      window.dispatchEvent(new CustomEvent('replay-tick', {
+          detail: { tabId, price, time }
+      }));
+
+      // 4. DO NOT CALL SETTABS. The ChartWorkspace will pick up changes via its own hooks or refs.
   }, []);
 
   const handleReplayPointSelect = useCallback((time: number, tabId?: string) => {

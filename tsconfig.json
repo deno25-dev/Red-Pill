@@ -18,12 +18,9 @@
     "noFallthroughCasesInSwitch": true
   },
   "include": [
-    "*.ts", 
-    "*.tsx", 
-    "components/**/*", 
-    "hooks/**/*", 
-    "utils/**/*",
-    "constants/**/*"
+    "src/**/*",
+    "vite.config.ts",
+    "electron/**/*"
   ],
-  "exclude": ["src", "node_modules", "dist", "vite.config.ts"]
+  "exclude": ["node_modules", "dist"]
 }
