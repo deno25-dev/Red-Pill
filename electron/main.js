@@ -90,6 +90,7 @@ const validatePath = (filePath) => {
 
 // --- BOOT SCAN FUNCTION (Mandate 2 Data Engine) ---
 const runBootScan = () => {
+    console.time('[Telemetry] BootScan');
     const assetsPath = getAssetsDir();
     const results = [];
     console.log(`[Scanner] Starting strict scan in: ${assetsPath}`);
@@ -146,6 +147,7 @@ const runBootScan = () => {
     internalLibraryStorage = [];
     internalLibraryStorage = results;
     console.log(`[Scanner] Scan complete. Indexed ${results.length} market data files.`);
+    console.timeEnd('[Telemetry] BootScan');
     return internalLibraryStorage;
 };
 

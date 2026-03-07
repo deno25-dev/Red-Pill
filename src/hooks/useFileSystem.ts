@@ -40,6 +40,7 @@ export const useFileSystem = () => {
     try {
       const result = await electron.selectFolder();
       if (result && result.path) {
+        console.time(`[Telemetry] ConnectFolder: ${result.name}`);
         setCurrentPath(result.path);
         debugLog('Data', `FileSystem: Watching folder ${result.path}`);
         
@@ -47,6 +48,7 @@ export const useFileSystem = () => {
         const initialFiles = await electron.watchFolder(result.path);
         setFiles(initialFiles || []);
         setIsReady(true);
+        console.timeEnd(`[Telemetry] ConnectFolder: ${result.name}`);
         return result.name;
       }
     } catch (e: any) {
@@ -62,6 +64,7 @@ export const useFileSystem = () => {
       try {
           const dbPath = await electron.getDefaultDatabasePath();
           if (dbPath) {
+              console.time('[Telemetry] ConnectDefaultDB');
               setCurrentPath(dbPath);
               debugLog('Data', `FileSystem: Auto-connected to database at ${dbPath}`);
               
@@ -69,6 +72,7 @@ export const useFileSystem = () => {
               const initialFiles = await electron.watchFolder(dbPath);
               setFiles(initialFiles || []);
               setIsReady(true);
+              console.timeEnd('[Telemetry] ConnectDefaultDB');
               return true;
           }
       } catch (e: any) {
