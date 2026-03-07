@@ -2,6 +2,7 @@
 const { app, BrowserWindow, ipcMain, dialog, shell } = require('electron');
 const path = require('path');
 const fs = require('fs');
+const { initAssetIndex, refreshAssetIndex, listAssets } = require('./db/assetIndex');
 
 let mainWindow;
 let watcher = null;
@@ -154,6 +155,25 @@ const runBootScan = () => {
 // --- Database Bridge (Mandate Phase 3) ---
 ipcMain.handle('db:ping', () => {
     return "Database Bridge Active";
+});
+
+// --- Lane 1: Asset Index Handlers ---
+ipcMain.handle('assets:refresh', async (event, assetList) => {
+    try {
+        refreshAssetIndex(assetList);
+        return { success: true };
+    } catch (e) {
+        return { success: false, error: e.message };
+    }
+});
+
+ipcMain.handle('assets:list', async () => {
+    try {
+        const assets = listAssets();
+        return { success: true, data: assets };
+    } catch (e) {
+        return { success: false, error: e.message };
+    }
 });
 
 // --- IPC HANDLERS ---
@@ -623,6 +643,7 @@ ipcMain.handle('orders:sync', async (event, orders) => {
 app.whenReady().then(() => {
   // Optional: Purge cache flag if needed, but 'nuclear-reset' handles it explicitly.
   initializeDatabase();
+  initAssetIndex(getStorageRoot());
   runBootScan();
   console.log('[System] IPC Handlers synchronized with Database/StickyNotes and Database/Layouts.');
   createWindow();

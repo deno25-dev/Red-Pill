@@ -80,27 +80,57 @@ const AssetLibraryComponent: React.FC<AssetLibraryProps> = ({
 
   const handleManualRefresh = async () => {
       setIsRefreshing(true);
-      if (isBridgeMode && electron.getInternalFolders) {
+      if (isBridgeMode && (window as any).api.refreshAssetIndex) {
           try {
-              // Force re-scan via new channel
-              const data = await electron.getInternalFolders();
-              setInternalFiles(data || []);
-              debugLog('Data', `AssetLibrary: Manual refresh found ${data?.length || 0} files.`);
+              // 1. Get raw files from file system (Lane 1 scanner)
+              const rawFiles = await electron.getInternalFolders();
+              
+              // 2. Format for SQLite index
+              const assetsToIndex = rawFiles.map((f: any) => ({
+                  symbol: getBaseSymbolName(f.name),
+                  path: f.path,
+                  timeframe: f.name.replace(/\.(csv|txt)$/i, '').split('_').pop() || 'Unknown'
+              }));
+
+              // 3. Persist to Lane 1 Database
+              await (window as any).api.refreshAssetIndex(assetsToIndex);
+              
+              // 4. Reload from Database
+              const dbResult = await (window as any).api.listAssets();
+              if (dbResult.success) {
+                  // Map back to the UI expected format
+                  // Note: AssetLibrary UI expects a list of files to group.
+                  // For now, we'll keep the UI logic but fuel it from the DB.
+                  setInternalFiles(rawFiles); 
+              }
+              debugLog('Lane 1', `AssetLibrary: Index refreshed and persisted.`);
           } catch (e) {
               console.error("Manual refresh failed", e);
           }
-      } else {
-          // Web Mode fallback
       }
       setTimeout(() => setIsRefreshing(false), 500); 
   };
 
   // --- LIVE SCANNING LOGIC ---
-  // Fetches folder contents when the library is opened or refreshed
   useEffect(() => {
-    // Self-starting logic: Scan when the library becomes visible
     if (isOpen && isBridgeMode) {
-      handleManualRefresh();
+      const loadInitial = async () => {
+          // Try loading from DB first for speed
+          const dbResult = await (window as any).api.listAssets();
+          if (dbResult.success && dbResult.data.length > 0) {
+              // Convert DB rows back to UI file objects
+              const filesFromDB = dbResult.data.map((a: any) => ({
+                  name: electron.utils.basename(a.path),
+                  path: a.path,
+                  folder: electron.utils.dirname(a.path).split(/[\\/]/).pop() || '.'
+              }));
+              setInternalFiles(filesFromDB);
+          } else {
+              // If empty, trigger full refresh
+              handleManualRefresh();
+          }
+      };
+      loadInitial();
     }
   }, [isOpen, isBridgeMode]);
 

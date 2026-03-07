@@ -46,6 +46,9 @@ const invokeSaveStickyNotes = debouncePromise((notes) => ipcRenderer.invoke('sto
 // the ipcRenderer without exposing the entire object
 const api = {
     databaseQuery: (channel, data) => ipcRenderer.invoke(channel, data),
+    // Lane 1: Asset Indexing
+    refreshAssetIndex: (assetList) => ipcRenderer.invoke('assets:refresh', assetList),
+    listAssets: () => ipcRenderer.invoke('assets:list'),
 };
 
 contextBridge.exposeInMainWorld('api', api);
@@ -64,6 +67,12 @@ contextBridge.exposeInMainWorld('electronAPI', {
     openFolder: (subpath) => ipcRenderer.invoke('shell:open-folder', subpath),
     getStoragePath: () => ipcRenderer.invoke('get-storage-path'),
     nuclearReset: () => ipcRenderer.invoke('storage:nuclear-reset'),
+
+    // --- Path Utilities (Safe) ---
+    utils: {
+        basename: (p) => p.split(/[\\/]/).pop(),
+        dirname: (p) => p.split(/[\\/]/).slice(0, -1).join('/')
+    },
     
     // --- New Database Storage (Mandate 0.31) ---
     // THROTTLED for bridge performance
