@@ -149,6 +149,11 @@ const runBootScan = () => {
     return internalLibraryStorage;
 };
 
+// --- Database Bridge (Mandate Phase 3) ---
+ipcMain.handle('db:ping', () => {
+    return "Database Bridge Active";
+});
+
 // --- IPC HANDLERS ---
 
 ipcMain.handle('get-storage-path', () => {

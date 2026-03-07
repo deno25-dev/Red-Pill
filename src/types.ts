@@ -228,3 +228,15 @@ export interface StickyNoteData {
   zIndex: number;
   color: 'yellow' | 'blue' | 'green' | 'red' | 'dark' | 'gray';
 }
+
+// --- Electron Bridge Types ---
+declare global {
+  interface Window {
+    api: {
+      databaseQuery: (channel: string, data?: any) => Promise<any>;
+    };
+    electronAPI: any; // Existing bridge
+  }
+}
+
+export {}; // Ensure file is treated as a module

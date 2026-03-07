@@ -4,6 +4,7 @@ import { Terminal, X, Trash2, Activity, Database, AlertCircle, Cpu, ShieldAlert,
 import { useOnlineStatus } from '../hooks/useOnlineStatus';
 import { LogEntry, clearLogs as clearRuntimeLogs, getLogHistory } from '../utils/logger';
 import { useDevLogs } from '../hooks/useDevLogs';
+import { useDatabase } from '../hooks/useDatabase';
 
 interface DeveloperToolsProps {
   activeDataSource: string;
@@ -84,6 +85,10 @@ export const DeveloperTools: React.FC<DeveloperToolsProps> = ({
   // System Logs (Persistent)
   const { logs: devLogs, addLog: addDevLog, clearLogs: clearDevLogs } = useDevLogs();
   
+  // Database Telemetry
+  const { pingDatabase } = useDatabase();
+  const [bridgeStatus, setBridgeStatus] = useState<'Checking...' | 'Connected' | 'Disconnected'>('Checking...');
+
   const isOnline = useOnlineStatus();
 
   // Keyboard shortcut listener
@@ -97,6 +102,27 @@ export const DeveloperTools: React.FC<DeveloperToolsProps> = ({
     window.addEventListener('keydown', handleKeyDown);
     return () => window.removeEventListener('keydown', handleKeyDown);
   }, []);
+
+  // Bridge Status Telemetry
+  const checkBridge = async () => {
+      setBridgeStatus('Checking...');
+      try {
+          const res = await pingDatabase();
+          if (res === "Database Bridge Active") {
+              setBridgeStatus('Connected');
+          } else {
+              setBridgeStatus('Disconnected');
+          }
+      } catch (e) {
+          setBridgeStatus('Disconnected');
+      }
+  };
+
+  useEffect(() => {
+      if (isOpen) {
+          checkBridge();
+      }
+  }, [isOpen]);
 
   // Telemetry Stream Listener
   useEffect(() => {
@@ -195,7 +221,7 @@ export const DeveloperTools: React.FC<DeveloperToolsProps> = ({
 
       {/* Metrics Bar */}
       {activeTab === 'runtime' && (
-        <div className="grid grid-cols-3 gap-px bg-slate-800 border-b border-slate-700">
+        <div className="grid grid-cols-4 gap-px bg-slate-800 border-b border-slate-700">
             <div className="bg-[#0b0f19] p-2 flex flex-col items-center">
                 <span className="text-[9px] text-slate-500 uppercase font-bold">Network</span>
                 <div className="flex items-center gap-1.5 text-xs">
@@ -211,10 +237,29 @@ export const DeveloperTools: React.FC<DeveloperToolsProps> = ({
                 </div>
             </div>
             <div className="bg-[#0b0f19] p-2 flex flex-col items-center">
-                <span className="text-[9px] text-slate-500 uppercase font-bold">Data Source</span>
+                <span className="text-[9px] text-slate-500 uppercase font-bold">IPC Bridge</span>
+                <button 
+                    onClick={(e) => { e.stopPropagation(); checkBridge(); }}
+                    className="flex items-center gap-1.5 text-xs hover:opacity-80 transition-opacity"
+                    title="Click to re-ping database"
+                >
+                    <div className={`w-2 h-2 rounded-full ${
+                        bridgeStatus === 'Connected' ? 'bg-emerald-500 animate-pulse' : 
+                        bridgeStatus === 'Checking...' ? 'bg-amber-500' : 'bg-red-500'
+                    }`} />
+                    <span className={
+                        bridgeStatus === 'Connected' ? 'text-emerald-400' : 
+                        bridgeStatus === 'Checking...' ? 'text-amber-400' : 'text-red-400'
+                    }>
+                        {bridgeStatus === 'Connected' ? 'Active' : bridgeStatus}
+                    </span>
+                </button>
+            </div>
+            <div className="bg-[#0b0f19] p-2 flex flex-col items-center">
+                <span className="text-[9px] text-slate-500 uppercase font-bold">Source</span>
                 <div className="flex items-center gap-1.5 text-xs w-full justify-center">
                     <Database size={12} className="text-amber-500 shrink-0" />
-                    <span className="text-slate-200 truncate max-w-[100px]" title={activeDataSource}>{activeDataSource || 'None'}</span>
+                    <span className="text-slate-200 truncate max-w-[60px]" title={activeDataSource}>{activeDataSource || 'None'}</span>
                 </div>
             </div>
         </div>

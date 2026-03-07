@@ -44,6 +44,12 @@ const invokeSaveStickyNotes = debouncePromise((notes) => ipcRenderer.invoke('sto
 
 // Expose protected methods that allow the renderer process to use
 // the ipcRenderer without exposing the entire object
+const api = {
+    databaseQuery: (channel, data) => ipcRenderer.invoke(channel, data),
+};
+
+contextBridge.exposeInMainWorld('api', api);
+
 contextBridge.exposeInMainWorld('electronAPI', {
     // --- File System & Dialogs ---
     selectFolder: () => ipcRenderer.invoke('dialog:select-folder'),
