@@ -404,10 +404,6 @@ interface ChartProps {
 }
 
 const FinancialChartComponent: React.FC<ChartProps> = (props) => {
-// ... existing code ...
-};
-
-export const FinancialChart = React.memo(FinancialChartComponent);
   const { 
     data, 
     smaData, 
@@ -878,3 +874,5 @@ export const FinancialChart = React.memo(FinancialChartComponent);
     </div>
   );
 };
+
+export const FinancialChart = React.memo(FinancialChartComponent);
