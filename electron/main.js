@@ -11,7 +11,11 @@ let internalLibraryStorage = [];
 
 // --- ABSOLUTE PATH SOURCE OF TRUTH (Mandate 0.35.3A) ---
 const getStorageRoot = () => path.join(app.getPath('userData'), 'RedPill_Storage');
-const getAssetsDir = () => path.join(getStorageRoot(), 'Assets');
+const getAssetsDir = () => {
+    const assetsPath = path.join(__dirname, '..', 'Assets');
+    console.log('[Scanner] Target Assets Directory:', assetsPath);
+    return assetsPath;
+};
 const getMetadataDir = () => path.join(getStorageRoot(), 'Database');
 
 // --- LAZY STORAGE HELPERS ---
