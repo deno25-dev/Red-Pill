@@ -62,6 +62,8 @@ const App: React.FC = () => {
   // --- PERFORMANCE AUDIT END ---
 
   // --- State Management ---
+  const [tabs, setTabs] = useState<TabSession[]>([]);
+  const [activeTabId, setActiveTabId] = useState<string>('');
   const [appStatus, setAppStatus] = useState<AppStatus>('BOOT');
   const [isRestoreComplete, setIsRestoreComplete] = useState(false);
   const [loading, setLoading] = useState(false);
@@ -173,13 +175,19 @@ const App: React.FC = () => {
   }, []);
 
   // Performance Audit: Measure Render Cycle
+  const isReportingRef = useRef(false);
   useEffect(() => {
       const renderEnd = performance.now();
       const duration = renderEnd - appRenderStart;
-      if (duration > 100) {
+      
+      // Only report if it's truly heavy and we aren't already reporting
+      if (duration > 150 && !isReportingRef.current) {
+          isReportingRef.current = true;
           report("PERF", "Heavy Component Render", { ms: duration.toFixed(2), component: "App" }, 'warn');
+          // Reset after a delay to throttle reports
+          setTimeout(() => { isReportingRef.current = false; }, 2000);
       }
-  });
+  }, [appStatus, activeTabId, layoutMode, isLibraryOpen]); // Specific dependencies to avoid infinite loop
 
   // Load Master Sync Persistence
   useEffect(() => {
@@ -221,10 +229,6 @@ const App: React.FC = () => {
           }
       }
   }, []);
-
-  // Tab Management
-  const [tabs, setTabs] = useState<TabSession[]>([]);
-  const [activeTabId, setActiveTabId] = useState<string>('');
 
   // Helper to create a new tab object and init stores
   const createNewTab = useCallback((id: string = crypto.randomUUID(), title: string = 'New Chart', raw: OHLCV[] = []): TabSession => {
@@ -377,22 +381,22 @@ const App: React.FC = () => {
     // TRANSITION: Wrap state updates to prioritize UI responsiveness
     startTransition(() => {
         setTabs(prev => {
-          const nextTabs = prev.map(tab => {
+          return prev.map(tab => {
             if (tab.id === id) {
               return { ...tab, ...updates };
             }
             return tab;
           });
-          
-          const endState = performance.now();
-          if (endState - start > 10) { 
-              report("PERF", "Slow State Copy", { 
-                  ms: (endState - start).toFixed(2),
-                  updatesKeys: Object.keys(updates)
-              }, 'warn');
-          }
-          return nextTabs;
         });
+
+        // Report performance AFTER the state update is scheduled
+        const endState = performance.now();
+        if (endState - start > 10) { 
+            report("PERF", "Slow State Copy", { 
+                ms: (endState - start).toFixed(2),
+                updatesKeys: Object.keys(updates)
+            }, 'warn');
+        }
     });
   }, []);
   
