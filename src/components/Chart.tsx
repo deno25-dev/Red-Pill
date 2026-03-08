@@ -403,7 +403,11 @@ interface ChartProps {
   isMasterSyncActive?: boolean;
 }
 
-export const FinancialChart: React.FC<ChartProps> = (props) => {
+const FinancialChartComponent: React.FC<ChartProps> = (props) => {
+// ... existing code ...
+};
+
+export const FinancialChart = React.memo(FinancialChartComponent);
   const { 
     data, 
     smaData, 

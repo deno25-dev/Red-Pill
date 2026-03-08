@@ -40,12 +40,21 @@ export const useSymbolPersistence = ({
     try {
       let state: ChartState | null = null;
       
-      if (electron && electron.loadMasterDrawings) {
+      if (electron && electron.vaultGetById) {
+          // Lane 3: Priority Load
+          const result = await electron.vaultGetById(symbol);
+          if (result.success && result.data) {
+              state = result.data.content;
+          }
+      } 
+      
+      // Fallback to legacy if not found in vault
+      if (!state && electron && electron.loadMasterDrawings) {
           const result = await electron.loadMasterDrawings();
           if (result.success && result.data && result.data[symbol]) {
               state = result.data[symbol];
           }
-      } else {
+      } else if (!state) {
           const masterStore = await loadMasterDrawingsStore();
           if (masterStore && masterStore[symbol]) {
             state = masterStore[symbol];
@@ -86,23 +95,23 @@ export const useSymbolPersistence = ({
         sourceId: symbol,
         timestamp: Date.now(),
         drawings,
-        folders,
+        folders: folders || [],
         config,
         visibleRange,
       };
 
       try {
-        if (electron && electron.saveMasterDrawings) {
-            const result = await electron.loadMasterDrawings();
-            const masterStore = result?.data || {};
-            masterStore[symbol] = stateToSave;
-            await electron.saveMasterDrawings(masterStore);
+        if (electron && electron.vaultSave) {
+            // Lane 3: Atomic Vault Save
+            await electron.vaultSave(symbol, 'chart_state', stateToSave);
+            debugLog('Data', `Persistence: Atomic Vault Save for ${symbol}`);
         } else {
+            // Web Fallback (Legacy Master Store)
             const masterStore = (await loadMasterDrawingsStore()) || {};
             masterStore[symbol] = stateToSave;
             await saveMasterDrawingsStore(masterStore);
+            debugLog('Data', `Persistence: Legacy Save for ${symbol}`);
         }
-        debugLog('Data', `Persistence: Saved state for ${symbol}`);
       } catch (e: any) {
         console.error("Failed to save chart state:", e);
         debugLog('Data', `Persistence: Error saving state for ${symbol}`, e.message);

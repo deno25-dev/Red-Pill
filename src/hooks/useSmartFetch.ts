@@ -61,7 +61,15 @@ export function useSmartFetch<T>(
       const result = await fetchFnRef.current();
       
       // SUCCESS PATH
-      setData(result);
+      // Deep Equality Check (Mandate: Stop Render Loop)
+      const hasChanged = JSON.stringify(result) !== JSON.stringify(data);
+      if (hasChanged) {
+          setData(result);
+          debugLog('Network', 'SmartFetch: Data changed, updating state.');
+      } else {
+          debugLog('Network', 'SmartFetch: Data identical, skipping state update.');
+      }
+      
       setError(null);
       errorCountRef.current = 0; // Reset backoff
       

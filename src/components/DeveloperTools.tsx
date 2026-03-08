@@ -104,7 +104,7 @@ export const DeveloperTools: React.FC<DeveloperToolsProps> = ({
   }, []);
 
   // Bridge Status Telemetry
-  const checkBridge = async () => {
+  const checkBridge = useCallback(async () => {
       setBridgeStatus('Checking...');
       try {
           const res = await pingDatabase();
@@ -116,13 +116,13 @@ export const DeveloperTools: React.FC<DeveloperToolsProps> = ({
       } catch (e) {
           setBridgeStatus('Disconnected');
       }
-  };
+  }, [pingDatabase]);
 
   useEffect(() => {
       if (isOpen) {
           checkBridge();
       }
-  }, [isOpen]);
+  }, [isOpen, checkBridge]);
 
   // Telemetry Stream Listener
   useEffect(() => {
