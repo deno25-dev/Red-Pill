@@ -2,6 +2,7 @@ const { app, BrowserWindow, ipcMain, dialog, shell } = require('electron');
 const path = require('path');
 const fs = require('fs');
 const { initAssetIndex, refreshAssetIndex, listAssets } = require('./db/assetIndex');
+const { initVault, saveToVault, getFromVault, deleteFromVault, deleteByTypeFromVault, getByIdFromVault } = require('./db/vault');
 const { initExplorerHandlers } = require('./explorer');
 
 let mainWindow;
@@ -523,12 +524,48 @@ app.whenReady().then(() => {
   createWindow();
   setImmediate(() => {
     try {
-        initAssetIndex(getStorageRoot());
+        const storageRoot = getStorageRoot();
+        initAssetIndex(storageRoot);
+        initVault(storageRoot);
         // runBootScan();
     } catch (err) {
         console.error('[System] Background initialization failed:', err);
     }
   });
+});
+
+// --- LANE 3: VAULT IPC HANDLERS ---
+ipcMain.handle('vault:save', async (event, id, type, content) => {
+    try {
+        saveToVault(id, type, content);
+        return { success: true };
+    } catch (e) { return { success: false, error: e.message }; }
+});
+
+ipcMain.handle('vault:get', async (event, type) => {
+    try {
+        return { success: true, data: getFromVault(type) };
+    } catch (e) { return { success: false, error: e.message }; }
+});
+
+ipcMain.handle('vault:get-by-id', async (event, id) => {
+    try {
+        return { success: true, data: getByIdFromVault(id) };
+    } catch (e) { return { success: false, error: e.message }; }
+});
+
+ipcMain.handle('vault:delete', async (event, id) => {
+    try {
+        deleteFromVault(id);
+        return { success: true };
+    } catch (e) { return { success: false, error: e.message }; }
+});
+
+ipcMain.handle('vault:delete-by-type', async (event, type) => {
+    try {
+        deleteByTypeFromVault(type);
+        return { success: true };
+    } catch (e) { return { success: false, error: e.message }; }
 });
 
 app.on('window-all-closed', () => { if (process.platform !== 'darwin') app.quit(); });

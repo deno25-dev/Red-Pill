@@ -114,6 +114,13 @@ contextBridge.exposeInMainWorld('electronAPI', {
     // --- Global Order Book Sync (Mandate 5.0) ---
     syncOrders: (orders) => ipcRenderer.invoke('orders:sync', orders),
 
+    // --- Lane 3: Vault (Atomic Saves) ---
+    vaultSave: (id, type, content) => ipcRenderer.invoke('vault:save', id, type, content),
+    vaultGet: (type) => ipcRenderer.invoke('vault:get', type),
+    vaultGetById: (id) => ipcRenderer.invoke('vault:get-by-id', id),
+    vaultDelete: (id) => ipcRenderer.invoke('vault:delete', id),
+    vaultDeleteByType: (type) => ipcRenderer.invoke('vault:delete-by-type', type),
+
     // --- Listeners from Main ---
     onFolderChange: (callback) => {
         const channel = 'folder-changed';
