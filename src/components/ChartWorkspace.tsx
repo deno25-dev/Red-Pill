@@ -134,7 +134,7 @@ const GhostHeader: React.FC<{ tabId: string, initialPrice: number, initialPrev: 
     const isUp = initialChange >= 0;
 
     return (
-        <>
+        <div className="flex items-center gap-4">
             <div className="flex items-baseline gap-3">
                 <span ref={priceRef} className={`text-sm font-mono font-bold ${isUp ? 'text-emerald-400' : 'text-red-400'}`}>
                     {initialPrice.toFixed(2)}
@@ -150,7 +150,7 @@ const GhostHeader: React.FC<{ tabId: string, initialPrice: number, initialPrev: 
             <div className="h-4 w-px bg-slate-600 hidden">
                <span ref={timeRef}></span>
             </div>
-        </>
+        </div>
     );
 });
 
@@ -395,11 +395,21 @@ const ChartWorkspaceComponent: React.FC<ChartWorkspaceProps> = ({
               initialPrev={prevPrice} 
               initialVol={currentVolume} 
           />
-          {tab.config.invertScale && (<><div className="h-4 w-px bg-slate-600"></div><span className="text-[9px] font-bold bg-orange-500/20 text-orange-400 px-1.5 py-0.5 rounded border border-orange-500/30 uppercase tracking-wider animate-pulse" title="Chart Scale Inverted (Alt+I)">Inverted</span></>)}
+          {tab.config.invertScale && (
+              <div className="flex items-center gap-4">
+                  <div className="h-4 w-px bg-slate-600"></div>
+                  <span className="text-[9px] font-bold bg-orange-500/20 text-orange-400 px-1.5 py-0.5 rounded border border-orange-500/30 uppercase tracking-wider animate-pulse" title="Chart Scale Inverted (Alt+I)">Inverted</span>
+              </div>
+          )}
           <div className="h-4 w-px bg-slate-600"></div>
           {onToggleMasterSync && (<button onClick={onToggleMasterSync} className={`p-1 rounded transition-colors ${isMasterSyncActive ? 'text-blue-400 bg-blue-400/10 shadow-[0_0_10px_rgba(59,130,246,0.3)] ring-1 ring-blue-500/30' : 'text-slate-400 hover:text-white hover:bg-[#334155]'}`} title={isMasterSyncActive ? "Master Sync Active (All charts follow)" : "Enable Master Sync"} onMouseDown={(e) => e.stopPropagation()}><LinkIcon size={14} className={isMasterSyncActive ? "fill-current" : ""} /></button>)}
           <div className="relative" ref={settingsRef}><button onClick={(e) => { e.stopPropagation(); setIsChartSettingsOpen(!isChartSettingsOpen); }} className="p-1 hover:bg-[#334155] rounded text-slate-400 hover:text-white transition-colors" title="Chart Settings" onMouseDown={(e) => e.stopPropagation()}><Settings size={14} /></button>{isChartSettingsOpen && (<div className="absolute top-full right-0 mt-2 w-48 bg-[#1e293b] border border-[#334155] rounded-md shadow-xl py-1 z-50 animate-in fade-in zoom-in-95 duration-100" onMouseDown={(e) => e.stopPropagation()}><div className="px-3 py-2 text-[10px] font-bold text-slate-500 uppercase tracking-wider bg-[#0f172a]/50 border-b border-[#334155]">Price Scale</div><button onClick={() => updateTab({ config: { ...tab.config, priceScaleMode: 'linear' } })} className="w-full text-left px-4 py-2 text-xs text-slate-400 hover:text-white hover:bg-[#334155] flex items-center justify-between"><span>Linear</span>{(tab.config.priceScaleMode === 'linear' || !tab.config.priceScaleMode) && <Check size={12} className="text-blue-400" />}</button><button onClick={() => updateTab({ config: { ...tab.config, priceScaleMode: 'logarithmic' } })} className="w-full text-left px-4 py-2 text-xs text-slate-400 hover:text-white hover:bg-[#334155] flex items-center justify-between"><span>Logarithmic</span>{tab.config.priceScaleMode === 'logarithmic' && <Check size={12} className="text-blue-400" />}</button><button onClick={() => updateTab({ config: { ...tab.config, priceScaleMode: 'percentage' } })} className="w-full text-left px-4 py-2 text-xs text-slate-400 hover:text-white hover:bg-[#334155] flex items-center justify-between"><span>Percentage</span>{tab.config.priceScaleMode === 'percentage' && <Check size={12} className="text-blue-400" />}</button><div className="h-px bg-[#334155] my-1 mx-2"></div><button onClick={() => updateTab({ config: { ...tab.config, autoScale: !tab.config.autoScale } })} className="w-full text-left px-4 py-2 text-xs text-slate-400 hover:text-white hover:bg-[#334155] flex items-center justify-between"><span>Auto Scale</span>{(tab.config.autoScale !== false) && <Check size={12} className="text-emerald-400" />}</button><button onClick={() => updateTab({ config: { ...tab.config, invertScale: !tab.config.invertScale } })} className="w-full text-left px-4 py-2 text-xs text-slate-400 hover:text-white hover:bg-[#334155] flex items-center justify-between"><span>Invert Scale (Alt+I)</span>{tab.config.invertScale && <Check size={12} className="text-orange-400" />}</button></div>)}</div>
-          {onBackToLibrary && (<><div className="h-4 w-px bg-slate-600"></div><button onClick={onBackToLibrary} className="p-1 hover:bg-[#334155] rounded text-slate-400 hover:text-red-400 transition-colors" title="Back to Library (Closes Chart)" onMouseDown={(e) => e.stopPropagation()}><FolderIcon size={14} /></button></>)}
+          {onBackToLibrary && (
+              <div className="flex items-center gap-4">
+                  <div className="h-4 w-px bg-slate-600"></div>
+                  <button onClick={onBackToLibrary} className="p-1 hover:bg-[#334155] rounded text-slate-400 hover:text-red-400 transition-colors" title="Back to Library (Closes Chart)" onMouseDown={(e) => e.stopPropagation()}><FolderIcon size={14} /></button>
+              </div>
+          )}
           {showLoadToast && (<div className="absolute top-12 left-4 z-50 bg-emerald-500/20 text-emerald-300 border border-emerald-500/50 px-3 py-1.5 rounded-full text-xs font-bold animate-in fade-in slide-in-from-top-2 flex items-center gap-2 backdrop-blur-sm shadow-lg shadow-emerald-900/20"><CheckCircle2 size={12} /><span>Drawings Loaded</span></div>)}
         </div>
         {isFavoritesBarVisible && favoriteTools.length > 0 && (

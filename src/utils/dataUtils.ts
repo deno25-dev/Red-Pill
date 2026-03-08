@@ -82,7 +82,11 @@ export const readChunk = async (fileSource: File | string, start: number, end: n
     // Electron Bridge Path
     if (electron && typeof fileSource === 'string') {
         const length = end - start;
-        return await electron.readChunk(fileSource, start, length);
+        const result = await electron.readChunk(fileSource, start, length);
+        if (result && typeof result === 'object' && result.success === false) {
+            throw new Error(result.error || 'Failed to read file chunk');
+        }
+        return result;
     }
 
     // Web Fallback

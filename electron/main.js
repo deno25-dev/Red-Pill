@@ -413,17 +413,27 @@ ipcMain.handle('file:watch-folder', async (event, folderPath) => {
 });
 
 ipcMain.handle('file:read-chunk', async (event, filePath, start, length) => {
-  return new Promise((resolve, reject) => {
-    fs.open(filePath, 'r', (err, fd) => {
-      if (err) return reject(err);
-      const buffer = Buffer.alloc(length);
-      fs.read(fd, buffer, 0, length, start, (err, bytesRead, b) => {
-        fs.close(fd, () => {});
+  try {
+    if (!fs.existsSync(filePath)) {
+      throw new Error(`File does not exist: ${filePath}`);
+    }
+
+    return await new Promise((resolve, reject) => {
+      fs.open(filePath, 'r', (err, fd) => {
         if (err) return reject(err);
-        resolve(b.toString('utf8', 0, bytesRead)); 
+        
+        const buffer = Buffer.alloc(length);
+        fs.read(fd, buffer, 0, length, start, (err, bytesRead, b) => {
+          fs.close(fd, () => {});
+          if (err) return reject(err);
+          resolve(b.toString('utf8', 0, bytesRead)); 
+        });
       });
     });
-  });
+  } catch (e) {
+    console.error(`[Error] Failed to read chunk from ${filePath}:`, e);
+    return { success: false, error: e.message };
+  }
 });
 
 ipcMain.handle('drawings:get-state', async () => {

@@ -573,32 +573,181 @@ const FinancialChartComponent: React.FC<ChartProps> = (props) => {
       });
   }, [isReplayActive, data.length]);
 
-  useEffect(() => { if (!chartContainerRef.current) return; const startTime = performance.now(); const chart = createChart(chartContainerRef.current, { layout: { background: { type: ColorType.Solid, color: 'var(--app-bg)' }, textColor: 'var(--text-secondary)', }, grid: { vertLines: { color: 'var(--border-color)' }, horzLines: { color: 'var(--border-color)' } }, width: chartContainerRef.current.clientWidth, height: chartContainerRef.current.clientHeight, crosshair: { mode: CrosshairMode.Normal }, timeScale: { borderColor: 'var(--border-color)', timeVisible: true, secondsVisible: false }, rightPriceScale: { borderColor: 'var(--border-color)' }, watermark: { visible: false, }, } as any); chartRef.current = chart; const endTime = performance.now(); const renderDuration = endTime - startTime; debugLog('Perf', `Chart instance initialized in ${renderDuration.toFixed(2)}ms`, { duration: renderDuration }); if (typeof window !== 'undefined') { window.dispatchEvent(new CustomEvent('chart-render-perf', { detail: { duration: renderDuration } })); } const handleResize = (width: number, height: number) => { if (chartRef.current && canvasRef.current) { const dpr = window.devicePixelRatio || 1; chartRef.current.applyOptions({ width, height }); canvasRef.current.width = width * dpr; canvasRef.current.height = height * dpr; canvasRef.current.style.width = `${width}px`; canvasRef.current.style.height = `${height}px`; const ctx = canvasRef.current.getContext('2d'); if (ctx) ctx.scale(dpr, dpr); requestDraw(); } }; const resizeObserver = new ResizeObserver((entries) => { if (entries.length === 0 || !entries[0].contentRect) return; const { width, height } = entries[0].contentRect; if (width > 0 && height > 0) { handleResize(width, height); } }); resizeObserver.observe(chartContainerRef.current); const handleChartClick = (param: MouseEventParams) => { if (param.point) { const { activeToolId, isReplaySelecting, onSelectDrawing } = propsRef.current; if (activeToolId === 'cross' || activeToolId === 'cursor') if (!isReplaySelecting) onSelectDrawing(null); } }; chart.subscribeClick(handleChartClick); const onSyncRange = (e: any) => { if (ignoreRangeChange.current || !propsRef.current.isSyncing) return; const { range, sourceId } = e.detail; if (sourceId !== propsRef.current.id) { ignoreRangeChange.current = true; isProgrammaticUpdate.current = true; chart.timeScale().setVisibleLogicalRange(range); setTimeout(() => { ignoreRangeChange.current = false; isProgrammaticUpdate.current = false; }, 50); } }; 
-  
-  const onSyncCrosshair = (e: any) => { 
-      const shouldSync = propsRef.current.isSyncing || propsRef.current.isMasterSyncActive; 
-      if (!shouldSync) return; 
-      const { point, sourceId } = e.detail; 
-      if (sourceId !== propsRef.current.id && chartRef.current && seriesRef.current) { 
-          chartRef.current.setCrosshairPosition( point.price, (point.time / 1000) as any, seriesRef.current ); 
-      } 
-  }; 
-  
-  window.addEventListener('chart-sync-range', onSyncRange); window.addEventListener('chart-sync-crosshair', onSyncCrosshair); chart.timeScale().subscribeVisibleLogicalRangeChange((range) => { requestDraw(); if (range && !ignoreRangeChange.current && propsRef.current.isSyncing) { window.dispatchEvent(new CustomEvent('chart-sync-range', { detail: { range, sourceId: propsRef.current.id } })); } if (range && propsRef.current.onRequestMoreData) { if (rangeChangeTimeout.current) clearTimeout(rangeChangeTimeout.current); rangeChangeTimeout.current = setTimeout(() => { if (range.from < 50) propsRef.current.onRequestMoreData?.(); }, 100); } if (range) { const currentData = propsRef.current.data; const lastIndex = currentData.length - 1; const dist = lastIndex - range.to; setShowScrollButton(dist > 10); if (!isProgrammaticUpdate.current && propsRef.current.onVisibleRangeChange) { if (rangeDebounceTimeout.current) clearTimeout(rangeDebounceTimeout.current); rangeDebounceTimeout.current = setTimeout(() => { if (!isProgrammaticUpdate.current) { propsRef.current.onVisibleRangeChange?.({ from: range.from, to: range.to }); } }, 500); } } }); 
-  
-  chart.subscribeCrosshairMove((param) => { 
-      const shouldSync = propsRef.current.isSyncing || propsRef.current.isMasterSyncActive; 
-      if (param.point && !ignoreRangeChange.current && shouldSync) { 
-          let price = 0; 
-          if (seriesRef.current) { 
-              const p = seriesRef.current.coordinateToPrice(param.point.y); 
-              if (p !== null) price = p; 
+  // --- CHART INITIALIZATION (Mandate: DOM Stability) ---
+  useEffect(() => { 
+      let isMounted = true;
+      let chart: IChartApi | null = null;
+      let resizeObserver: ResizeObserver | null = null;
+
+      const onSyncRange = (e: any) => { 
+          if (ignoreRangeChange.current || !propsRef.current.isSyncing) return; 
+          const { range, sourceId } = e.detail; 
+          if (sourceId !== propsRef.current.id && chartRef.current) { 
+              ignoreRangeChange.current = true; 
+              isProgrammaticUpdate.current = true; 
+              chartRef.current.timeScale().setVisibleLogicalRange(range); 
+              setTimeout(() => { 
+                  ignoreRangeChange.current = false; 
+                  isProgrammaticUpdate.current = false; 
+              }, 50); 
           } 
-          window.dispatchEvent(new CustomEvent('chart-sync-crosshair', { detail: { point: { time: (param.time as any) * 1000, price: price, x: param.point.x, y: param.point.y }, sourceId: propsRef.current.id } })); 
-      } 
-  }); 
-  
-  return () => { window.removeEventListener('chart-sync-range', onSyncRange); window.removeEventListener('chart-sync-crosshair', onSyncCrosshair); resizeObserver.disconnect(); if (rangeChangeTimeout.current) clearTimeout(rangeChangeTimeout.current); if (rangeDebounceTimeout.current) clearTimeout(rangeDebounceTimeout.current); if (rafId.current) cancelAnimationFrame(rafId.current); try { chart.unsubscribeClick(handleChartClick); } catch(e) {} if (registry && registry.current) { registry.current.clear(); } chart.remove(); chartRef.current = null; seriesRef.current = null; }; }, []);
+      }; 
+
+      const onSyncCrosshair = (e: any) => { 
+          const shouldSync = propsRef.current.isSyncing || propsRef.current.isMasterSyncActive; 
+          if (!shouldSync) return; 
+          const { point, sourceId } = e.detail; 
+          if (sourceId !== propsRef.current.id && chartRef.current && seriesRef.current) { 
+              chartRef.current.setCrosshairPosition( point.price, (point.time / 1000) as any, seriesRef.current ); 
+          } 
+      }; 
+
+      const handleChartClick = (param: MouseEventParams) => { 
+          if (param.point) { 
+              const { activeToolId, isReplaySelecting, onSelectDrawing } = propsRef.current; 
+              if (activeToolId === 'cross' || activeToolId === 'cursor') {
+                  if (!isReplaySelecting) onSelectDrawing(null); 
+              }
+          } 
+      }; 
+
+      const initChart = () => {
+          if (!isMounted || !chartContainerRef.current) return; 
+
+          const container = chartContainerRef.current;
+          const startTime = performance.now(); 
+
+          try {
+              chart = createChart(container, { 
+                  layout: { 
+                      background: { type: ColorType.Solid, color: 'var(--app-bg)' }, 
+                      textColor: 'var(--text-secondary)', 
+                  }, 
+                  grid: { 
+                      vertLines: { color: 'var(--border-color)' }, 
+                      horzLines: { color: 'var(--border-color)' } 
+                  }, 
+                  width: container.clientWidth || 800, 
+                  height: container.clientHeight || 400, 
+                  crosshair: { mode: CrosshairMode.Normal }, 
+                  timeScale: { borderColor: 'var(--border-color)', timeVisible: true, secondsVisible: false }, 
+                  rightPriceScale: { borderColor: 'var(--border-color)' }, 
+                  watermark: { visible: false }, 
+              } as any); 
+
+              chartRef.current = chart; 
+
+              const endTime = performance.now(); 
+              const renderDuration = endTime - startTime; 
+              debugLog('Perf', `Chart instance initialized in ${renderDuration.toFixed(2)}ms`, { duration: renderDuration }); 
+
+              if (typeof window !== 'undefined') { 
+                  window.dispatchEvent(new CustomEvent('chart-render-perf', { detail: { duration: renderDuration } })); 
+              } 
+
+              const handleResize = (width: number, height: number) => { 
+                  if (chartRef.current && canvasRef.current) { 
+                      const dpr = window.devicePixelRatio || 1; 
+                      chartRef.current.applyOptions({ width, height }); 
+                      canvasRef.current.width = width * dpr; 
+                      canvasRef.current.height = height * dpr; 
+                      canvasRef.current.style.width = `${width}px`; 
+                      canvasRef.current.style.height = `${height}px`; 
+                      const ctx = canvasRef.current.getContext('2d'); 
+                      if (ctx) ctx.scale(dpr, dpr); 
+                      requestDraw(); 
+                  } 
+              }; 
+
+              resizeObserver = new ResizeObserver((entries) => { 
+                  if (entries.length === 0 || !entries[0].contentRect) return; 
+                  const { width, height } = entries[0].contentRect; 
+                  if (width > 0 && height > 0) { 
+                      handleResize(width, height); 
+                  } 
+              }); 
+              resizeObserver.observe(container); 
+
+              chart.subscribeClick(handleChartClick);
+
+              window.addEventListener('chart-sync-range', onSyncRange); 
+              window.addEventListener('chart-sync-crosshair', onSyncCrosshair); 
+
+              chart.timeScale().subscribeVisibleLogicalRangeChange((range) => { 
+                  requestDraw(); 
+                  if (range && !ignoreRangeChange.current && propsRef.current.isSyncing) { 
+                      window.dispatchEvent(new CustomEvent('chart-sync-range', { detail: { range, sourceId: propsRef.current.id } })); 
+                  } 
+                  if (range && propsRef.current.onRequestMoreData) { 
+                      if (rangeChangeTimeout.current) clearTimeout(rangeChangeTimeout.current); 
+                      rangeChangeTimeout.current = setTimeout(() => { 
+                          if (range.from < 50) propsRef.current.onRequestMoreData?.(); 
+                      }, 100); 
+                  } 
+                  if (range) { 
+                      const currentData = propsRef.current.data; 
+                      const lastIndex = currentData.length - 1; 
+                      const dist = lastIndex - range.to; 
+                      setShowScrollButton(dist > 10); 
+                      if (!isProgrammaticUpdate.current && propsRef.current.onVisibleRangeChange) { 
+                          if (rangeDebounceTimeout.current) clearTimeout(rangeDebounceTimeout.current); 
+                          rangeDebounceTimeout.current = setTimeout(() => { 
+                              if (!isProgrammaticUpdate.current) { 
+                                  propsRef.current.onVisibleRangeChange?.({ from: range.from, to: range.to }); 
+                              } 
+                          }, 500); 
+                      } 
+                  } 
+              }); 
+
+              chart.subscribeCrosshairMove((param) => { 
+                  const shouldSync = propsRef.current.isSyncing || propsRef.current.isMasterSyncActive; 
+                  if (param.point && !ignoreRangeChange.current && shouldSync) { 
+                      let price = 0; 
+                      if (seriesRef.current) { 
+                          const p = seriesRef.current.coordinateToPrice(param.point.y); 
+                          if (p !== null) price = p; 
+                      } 
+                      window.dispatchEvent(new CustomEvent('chart-sync-crosshair', { detail: { point: { time: (param.time as any) * 1000, price: price, x: param.point.x, y: param.point.y }, sourceId: propsRef.current.id } })); 
+                  } 
+              }); 
+          } catch (e) {
+              console.error("Critical: Chart Initialization Failed", e);
+          }
+      };
+
+      // Wrap in requestAnimationFrame to ensure DOM is ready
+      requestAnimationFrame(initChart);
+
+      return () => { 
+          isMounted = false;
+          window.removeEventListener('chart-sync-range', onSyncRange); 
+          window.removeEventListener('chart-sync-crosshair', onSyncCrosshair); 
+
+          if (chart) {
+              try {
+                  if (resizeObserver) resizeObserver.disconnect(); 
+                  if (rangeChangeTimeout.current) clearTimeout(rangeChangeTimeout.current); 
+                  if (rangeDebounceTimeout.current) clearTimeout(rangeDebounceTimeout.current); 
+                  if (rafId.current) cancelAnimationFrame(rafId.current); 
+
+                  if (registry && registry.current) { 
+                      registry.current.clear(); 
+                  } 
+
+                  chart.remove(); 
+                  chartRef.current = null; 
+                  seriesRef.current = null; 
+                  volumeSeriesRef.current = null;
+                  smaSeriesRef.current = null;
+                  drawingsPrimitiveRef.current = null;
+              } catch (e) {
+                  console.warn("Chart cleanup warning:", e);
+              }
+          }
+      }; 
+  }, []);
+
   useEffect(() => { if (!chartRef.current) return; chartRef.current.applyOptions({ timeScale: { shiftVisibleRangeOnNewBar: !isReplayActive, allowShiftVisibleRangeOnWhitespaceReplacement: !isReplayActive, } }); }, [isReplayActive]);
   
   useEffect(() => { 

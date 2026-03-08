@@ -19,6 +19,7 @@ import { OHLCV, Timeframe, TabSession, Trade, HistorySnapshot, ChartState, Chart
 import { parseCSVChunk, resampleData, findFileForTimeframe, getBaseSymbolName, detectTimeframe, readChunk, sanitizeData, getTimeframeDuration, getSymbolId, getSourceId, loadProtectedSession, scanRecursive, findIndexForTimestamp } from '../utils/dataUtils';
 import { saveAppState, loadAppState, getDatabaseHandle, deleteChartMeta, loadUILayout, saveUILayout } from '../utils/storage';
 import { ExternalLink } from 'lucide-react';
+import { GlobalErrorBoundary } from './GlobalErrorBoundary';
 import { DeveloperTools } from './DeveloperTools';
 import { debugLog, report } from '../utils/logger';
 import { useFileSystem } from '../hooks/useFileSystem';
@@ -930,6 +931,15 @@ const App: React.FC = () => {
           console.error("Error starting stream:", e);
           debugLog('Data', 'Error starting file stream', e.message);
           setLastError(e.message);
+          
+          // SAFETY CHECK: Reset vault on failure
+          const targetId = targetTabId || activeTabId;
+          if (targetId && tabVault.current.has(targetId)) {
+              const vault = tabVault.current.get(targetId)!;
+              vault.rawData = [];
+              vault.data = [];
+          }
+
           alert("Failed to load file.");
       } finally {
           setLoading(false);
@@ -1746,34 +1756,36 @@ const App: React.FC = () => {
                                     title={`${tab.title} - Red Pill Charting`} 
                                     onClose={() => handleAttachTab(tab.id)}
                                 >
-                                    <ChartWorkspace 
-                                        key={tab.sourceId || tab.id}
-                                        tab={activeTab} 
-                                        tabVault={tabVault}
-                                        updateTab={(updates: Partial<TabSession>) => updateTab(tab.id, updates)}
-                                        onTimeframeChange={(tf: Timeframe) => handleTimeframeChange(tab.id, tf)}
-                                        loading={false} 
-                                        favoriteTools={[]} 
-                                        onSelectTool={() => {}}
-                                        activeToolId=""
-                                        areDrawingsLocked={false}
-                                        isMagnetMode={false}
-                                        favoriteTimeframes={favoriteTimeframes}
-                                        onBackToLibrary={() => setAppStatus('LIBRARY')}
-                                        drawings={tab.drawings}
-                                        onUpdateDrawings={(newDrawings: Drawing[]) => updateTab(tab.id, { drawings: newDrawings })}
-                                        isHydrating={isHydrating && tab.id === activeTabId}
-                                        isMasterSyncActive={isMasterSyncActive}
-                                        onToggleMasterSync={() => setIsMasterSyncActive(!isMasterSyncActive)}
-                                        liveTimeRef={getReplayTimeRef(tab.id)}
-                                        
-                                        // New Sync Props
-                                        onSyncTrades={syncOrdersToDb}
-                                        hasUnsavedTrades={hasUnsavedOrders}
-                                        onReplaySync={(idx, time, price, mt) => handleReplaySync(tab.id, idx, time, price, mt)}
-                                        onReplayComplete={() => updateTab(tab.id, { isReplayPlaying: false })}
-                                        onReplayPointSelect={(time) => handleReplayPointSelect(time, tab.id)}
-                                    />
+                                    <GlobalErrorBoundary componentName="ChartWorkspace (Popout)">
+                                        <ChartWorkspace 
+                                            key={`${tab.id}-${tab.filePath || 'local'}`}
+                                            tab={tab} 
+                                            tabVault={tabVault}
+                                            updateTab={(updates: Partial<TabSession>) => updateTab(tab.id, updates)}
+                                            onTimeframeChange={(tf: Timeframe) => handleTimeframeChange(tab.id, tf)}
+                                            loading={false} 
+                                            favoriteTools={[]} 
+                                            onSelectTool={() => {}}
+                                            activeToolId=""
+                                            areDrawingsLocked={false}
+                                            isMagnetMode={false}
+                                            favoriteTimeframes={favoriteTimeframes}
+                                            onBackToLibrary={() => setAppStatus('LIBRARY')}
+                                            drawings={tab.drawings}
+                                            onUpdateDrawings={(newDrawings: Drawing[]) => updateTab(tab.id, { drawings: newDrawings })}
+                                            isHydrating={isHydrating && tab.id === activeTabId}
+                                            isMasterSyncActive={isMasterSyncActive}
+                                            onToggleMasterSync={() => setIsMasterSyncActive(!isMasterSyncActive)}
+                                            liveTimeRef={getReplayTimeRef(tab.id)}
+                                            
+                                            // New Sync Props
+                                            onSyncTrades={syncOrdersToDb}
+                                            hasUnsavedTrades={hasUnsavedOrders}
+                                            onReplaySync={(idx, time, price, mt) => handleReplaySync(tab.id, idx, time, price, mt)}
+                                            onReplayComplete={() => updateTab(tab.id, { isReplayPlaying: false })}
+                                            onReplayPointSelect={(time) => handleReplayPointSelect(time, tab.id)}
+                                        />
+                                    </GlobalErrorBoundary>
                                 </Popout>
                             );
                         }
@@ -1824,50 +1836,53 @@ const App: React.FC = () => {
                         </button>
                     </div>
                 ) : (
-                    <ChartWorkspace 
-                        key={activeTab.sourceId || activeTab.id}
-                        tab={activeTab} 
-                        tabVault={tabVault}
-                        updateTab={(updates: Partial<TabSession>) => updateActiveTab(updates)}
-                        onTimeframeChange={(tf: Timeframe) => handleTimeframeChange(activeTab.id, tf)}
-                        loading={loading}
-                        favoriteTools={favoriteTools}
-                        onSelectTool={setActiveToolId}
-                        activeToolId={activeToolId}
-                        isFavoritesBarVisible={isFavoritesBarVisible}
-                        onSaveHistory={handleSaveHistory}
-                        onRequestHistory={() => handleRequestHistory(activeTab.id)}
-                        areDrawingsLocked={areAllDrawingsLocked}
-                        isMagnetMode={isMagnetMode}
-                        isStayInDrawingMode={isStayInDrawingMode}
-                        isLayersPanelOpen={isLayersPanelOpen}
-                        onToggleLayers={() => setIsLayersPanelOpen(false)}
-                        onVisibleRangeChange={handleVisibleRangeChange}
-                        favoriteTimeframes={favoriteTimeframes}
-                        onBackToLibrary={() => setAppStatus('LIBRARY')}
-                        isDrawingSyncEnabled={isDrawingSyncEnabled}
-                        drawings={activeTab.drawings}
-                        onUpdateDrawings={(newDrawings: Drawing[]) => {
-                            const sourceId = activeTab.sourceId;
-                            setTabs(prev => prev.map(t => {
-                                if (t.sourceId === sourceId) {
-                                    return { ...t, drawings: newDrawings };
-                                }
-                                return t;
-                            }));
-                        }}
-                        isHydrating={loading || isHydrating}
-                        isMasterSyncActive={isMasterSyncActive}
-                        onToggleMasterSync={() => setIsMasterSyncActive(!isMasterSyncActive)}
-                        liveTimeRef={getReplayTimeRef(activeTab.id)}
-                        
-                        // New Sync Props
-                        onSyncTrades={syncOrdersToDb}
-                        hasUnsavedTrades={hasUnsavedOrders}
-                        onReplaySync={(idx, time, price, mt) => handleReplaySync(activeTab.id, idx, time, price, mt)}
-                        onReplayComplete={() => updateTab(activeTab.id, { isReplayPlaying: false })}
-                        onReplayPointSelect={(time) => handleReplayPointSelect(time, activeTab.id)}
-                    />
+                    <GlobalErrorBoundary componentName="ChartWorkspace (Main)">
+                        <ChartWorkspace 
+                            key={`${activeTab.id}-${activeTab.filePath || 'local'}`}
+                            tab={activeTab} 
+                            tabVault={tabVault}
+                            updateTab={(updates: Partial<TabSession>) => updateActiveTab(updates)}
+                            onTimeframeChange={(tf: Timeframe) => handleTimeframeChange(activeTab.id, tf)}
+                            loading={loading}
+                            favoriteTools={favoriteTools}
+                            onSelectTool={setActiveToolId}
+                            activeToolId={activeToolId}
+                            isFavoritesBarVisible={isFavoritesBarVisible}
+                            onSaveHistory={handleSaveHistory}
+                            onRequestHistory={() => handleRequestHistory(activeTab.id)}
+                            areDrawingsLocked={areAllDrawingsLocked}
+                            isMagnetMode={isMagnetMode}
+                            isStayInDrawingMode={isStayInDrawingMode}
+                            isLayersPanelOpen={isLayersPanelOpen}
+                            onToggleLayers={() => setIsLayersPanelOpen(false)}
+                            onVisibleRangeChange={handleVisibleRangeChange}
+                            favoriteTimeframes={favoriteTimeframes}
+                            onBackToLibrary={() => setAppStatus('LIBRARY')}
+                            isDrawingSyncEnabled={isDrawingSyncEnabled}
+                            drawings={activeTab.drawings}
+                            onUpdateDrawings={(newDrawings: Drawing[]) => {
+                                const sourceId = activeTab.sourceId;
+                                setTabs(prev => prev.map(t => {
+                                    if (t.sourceId === sourceId) {
+                                        return { ...t, drawings: newDrawings };
+                                    }
+                                    return t;
+                                }));
+                            }}
+                            isHydrating={loading || isHydrating}
+                            isMasterSyncActive={isMasterSyncActive}
+                            onToggleMasterSync={() => setIsMasterSyncActive(!isMasterSyncActive)}
+                            liveTimeRef={getReplayTimeRef(activeTab.id)}
+
+                            // New Sync Props
+                            onSyncTrades={syncOrdersToDb}
+                            hasUnsavedTrades={hasUnsavedOrders}
+                            onReplaySync={(idx, time, price, mt) => handleReplaySync(activeTab.id, idx, time, price, mt)}
+                            onReplayComplete={() => updateTab(activeTab.id, { isReplayPlaying: false })}
+                            onReplayPointSelect={(time) => handleReplayPointSelect(time, activeTab.id)}
+                        />
+                    </GlobalErrorBoundary>
+
                 )}
             </div>
         );
@@ -1888,50 +1903,52 @@ const App: React.FC = () => {
                         className={`relative flex flex-col border ${tab.id === activeTabId ? 'border-accent-bg ring-1 ring-accent-bg/50 z-10' : 'border-app-border opacity-80 hover:opacity-100 transition-opacity'}`}
                         onClick={() => setActiveTabId(tab.id)}
                     >
-                        <ChartWorkspace 
-                            key={tab.sourceId || tab.id}
-                            tab={tab} 
-                            tabVault={tabVault}
-                            updateTab={(updates: Partial<TabSession>) => updateTab(tab.id, updates)}
-                            onTimeframeChange={(tf: Timeframe) => handleTimeframeChange(tab.id, tf)}
-                            loading={false} 
-                            favoriteTools={tab.id === activeTabId ? favoriteTools : []}
-                            onSelectTool={tab.id === activeTabId ? setActiveToolId : undefined}
-                            activeToolId={tab.id === activeTabId ? activeToolId : 'cross'}
-                            isFavoritesBarVisible={tab.id === activeTabId ? isFavoritesBarVisible : false}
-                            onSaveHistory={tab.id === activeTabId ? handleSaveHistory : undefined}
-                            onRequestHistory={() => handleRequestHistory(tab.id)}
-                            areDrawingsLocked={areAllDrawingsLocked}
-                            isMagnetMode={isMagnetMode}
-                            isStayInDrawingMode={isStayInDrawingMode}
-                            isLayersPanelOpen={tab.id === activeTabId ? isLayersPanelOpen : false}
-                            onToggleLayers={tab.id === activeTabId ? () => setIsLayersPanelOpen(false) : undefined}
-                            onVisibleRangeChange={tab.id === activeTabId ? handleVisibleRangeChange : undefined}
-                            favoriteTimeframes={favoriteTimeframes}
-                            onBackToLibrary={() => setAppStatus('LIBRARY')}
-                            isDrawingSyncEnabled={isDrawingSyncEnabled}
-                            drawings={tab.drawings}
-                            onUpdateDrawings={(newDrawings: Drawing[]) => {
-                                const sourceId = tab.sourceId;
-                                setTabs(prev => prev.map(t => {
-                                    if (t.sourceId === sourceId) {
-                                        return { ...t, drawings: newDrawings };
-                                    }
-                                    return t;
-                                }));
-                            }}
-                            isHydrating={isHydrating && tab.id === activeTabId}
-                            isMasterSyncActive={isMasterSyncActive}
-                            onToggleMasterSync={() => setIsMasterSyncActive(!isMasterSyncActive)}
-                            liveTimeRef={getReplayTimeRef(tab.id)}
-                            
-                            // New Sync Props
-                            onSyncTrades={syncOrdersToDb}
-                            hasUnsavedTrades={hasUnsavedOrders}
-                            onReplaySync={(idx, time, price, mt) => handleReplaySync(tab.id, idx, time, price, mt)}
-                            onReplayComplete={() => updateTab(tab.id, { isReplayPlaying: false })}
-                            onReplayPointSelect={(time) => handleReplayPointSelect(time, tab.id)}
-                        />
+                        <GlobalErrorBoundary componentName={`ChartWorkspace (Split-${idx})`}>
+                            <ChartWorkspace 
+                                key={`${tab.id}-${tab.filePath || 'local'}`}
+                                tab={tab} 
+                                tabVault={tabVault}
+                                updateTab={(updates: Partial<TabSession>) => updateTab(tab.id, updates)}
+                                onTimeframeChange={(tf: Timeframe) => handleTimeframeChange(tab.id, tf)}
+                                loading={false} 
+                                favoriteTools={tab.id === activeTabId ? favoriteTools : []}
+                                onSelectTool={tab.id === activeTabId ? setActiveToolId : undefined}
+                                activeToolId={tab.id === activeTabId ? activeToolId : 'cross'}
+                                isFavoritesBarVisible={tab.id === activeTabId ? isFavoritesBarVisible : false}
+                                onSaveHistory={tab.id === activeTabId ? handleSaveHistory : undefined}
+                                onRequestHistory={() => handleRequestHistory(tab.id)}
+                                areDrawingsLocked={areAllDrawingsLocked}
+                                isMagnetMode={isMagnetMode}
+                                isStayInDrawingMode={isStayInDrawingMode}
+                                isLayersPanelOpen={tab.id === activeTabId ? isLayersPanelOpen : false}
+                                onToggleLayers={tab.id === activeTabId ? () => setIsLayersPanelOpen(false) : undefined}
+                                onVisibleRangeChange={tab.id === activeTabId ? handleVisibleRangeChange : undefined}
+                                favoriteTimeframes={favoriteTimeframes}
+                                onBackToLibrary={() => setAppStatus('LIBRARY')}
+                                isDrawingSyncEnabled={isDrawingSyncEnabled}
+                                drawings={tab.drawings}
+                                onUpdateDrawings={(newDrawings: Drawing[]) => {
+                                    const sourceId = tab.sourceId;
+                                    setTabs(prev => prev.map(t => {
+                                        if (t.sourceId === sourceId) {
+                                            return { ...t, drawings: newDrawings };
+                                        }
+                                        return t;
+                                    }));
+                                }}
+                                isHydrating={isHydrating && tab.id === activeTabId}
+                                isMasterSyncActive={isMasterSyncActive}
+                                onToggleMasterSync={() => setIsMasterSyncActive(!isMasterSyncActive)}
+                                liveTimeRef={getReplayTimeRef(tab.id)}
+                                
+                                // New Sync Props
+                                onSyncTrades={syncOrdersToDb}
+                                hasUnsavedTrades={hasUnsavedOrders}
+                                onReplaySync={(idx, time, price, mt) => handleReplaySync(tab.id, idx, time, price, mt)}
+                                onReplayComplete={() => updateTab(tab.id, { isReplayPlaying: false })}
+                                onReplayPointSelect={(time) => handleReplayPointSelect(time, tab.id)}
+                            />
+                        </GlobalErrorBoundary>
                     </div>
                 );
             })}
