@@ -56,6 +56,7 @@ contextBridge.exposeInMainWorld('api', api);
 contextBridge.exposeInMainWorld('electronAPI', {
     // --- File System & Dialogs ---
     selectFolder: () => ipcRenderer.invoke('dialog:select-folder'),
+    exploreFolder: () => ipcRenderer.invoke('explorer:select-folder'),
     watchFolder: (folderPath) => ipcRenderer.invoke('file:watch-folder', folderPath),
     unwatchFolder: () => ipcRenderer.invoke('file:unwatch-folder'),
     readChunk: (filePath, start, length) => ipcRenderer.invoke('file:read-chunk', filePath, start, length),

@@ -2,6 +2,7 @@ const { app, BrowserWindow, ipcMain, dialog, shell } = require('electron');
 const path = require('path');
 const fs = require('fs');
 const { initAssetIndex, refreshAssetIndex, listAssets } = require('./db/assetIndex');
+const { initExplorerHandlers } = require('./explorer');
 
 let mainWindow;
 let watcher = null;
@@ -65,6 +66,7 @@ const createWindow = () => {
     mainWindow.loadFile(path.join(app.getAppPath(), 'dist/index.html'));
   }
   mainWindow.focus();
+  initExplorerHandlers(mainWindow);
 };
 
 const validatePath = (filePath) => {
