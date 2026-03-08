@@ -48,7 +48,8 @@ const createWindow = () => {
       webSecurity: false,
       preload: preloadPath 
     },
-    autoHideMenuBar: true
+    autoHideMenuBar: true,
+    show: true
   });
 
   const isDev = !app.isPackaged;
@@ -57,11 +58,13 @@ const createWindow = () => {
       mainWindow.webContents.openDevTools();
   }
 
+  console.log("Main Process: Attempting to load Renderer...");
   if (isDev) {
     mainWindow.loadURL('http://localhost:5173');
   } else {
     mainWindow.loadFile(path.join(app.getAppPath(), 'dist/index.html'));
   }
+  mainWindow.focus();
 };
 
 const validatePath = (filePath) => {
@@ -354,7 +357,7 @@ ipcMain.handle('storage:nuclear-reset', async () => {
             fs.rmSync(dbRoot, { recursive: true, force: true });
         }
         initAssetIndex(dbRoot);
-        runBootScan();
+        // runBootScan();
         if (mainWindow) mainWindow.reload();
         return { success: true };
     } catch (e) {
@@ -519,7 +522,7 @@ app.whenReady().then(() => {
   setImmediate(() => {
     try {
         initAssetIndex(getStorageRoot());
-        runBootScan();
+        // runBootScan();
     } catch (err) {
         console.error('[System] Background initialization failed:', err);
     }
