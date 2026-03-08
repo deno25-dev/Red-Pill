@@ -573,7 +573,7 @@ const FinancialChartComponent: React.FC<ChartProps> = (props) => {
       });
   }, [isReplayActive, data.length]);
 
-  // --- CHART INITIALIZATION (Mandate: DOM Stability) ---
+  // --- CHART INITIALIZATION (Mandate: ResizeObserver Lazy-Init) ---
   useEffect(() => { 
       let isMounted = true;
       let chart: IChartApi | null = null;
@@ -611,10 +611,30 @@ const FinancialChartComponent: React.FC<ChartProps> = (props) => {
           } 
       }; 
 
+      const handleResize = (width: number, height: number) => { 
+          if (chart && canvasRef.current) { 
+              const dpr = window.devicePixelRatio || 1; 
+              chart.applyOptions({ width, height }); 
+              canvasRef.current.width = width * dpr; 
+              canvasRef.current.height = height * dpr; 
+              canvasRef.current.style.width = `${width}px`; 
+              canvasRef.current.style.height = `${height}px`; 
+              const ctx = canvasRef.current.getContext('2d'); 
+              if (ctx) ctx.scale(dpr, dpr); 
+              requestDraw(); 
+          } 
+      }; 
+
       const initChart = () => {
-          if (!isMounted || !chartContainerRef.current) return; 
+          if (!isMounted || !chartContainerRef.current || chart) return; 
 
           const container = chartContainerRef.current;
+          const width = container.clientWidth;
+          const height = container.clientHeight;
+
+          // Critical: Wait for non-zero dimensions
+          if (width === 0 || height === 0) return;
+
           const startTime = performance.now(); 
 
           try {
@@ -627,8 +647,8 @@ const FinancialChartComponent: React.FC<ChartProps> = (props) => {
                       vertLines: { color: 'var(--border-color)' }, 
                       horzLines: { color: 'var(--border-color)' } 
                   }, 
-                  width: container.clientWidth || 800, 
-                  height: container.clientHeight || 400, 
+                  width: width, 
+                  height: height, 
                   crosshair: { mode: CrosshairMode.Normal }, 
                   timeScale: { borderColor: 'var(--border-color)', timeVisible: true, secondsVisible: false }, 
                   rightPriceScale: { borderColor: 'var(--border-color)' }, 
@@ -644,29 +664,6 @@ const FinancialChartComponent: React.FC<ChartProps> = (props) => {
               if (typeof window !== 'undefined') { 
                   window.dispatchEvent(new CustomEvent('chart-render-perf', { detail: { duration: renderDuration } })); 
               } 
-
-              const handleResize = (width: number, height: number) => { 
-                  if (chartRef.current && canvasRef.current) { 
-                      const dpr = window.devicePixelRatio || 1; 
-                      chartRef.current.applyOptions({ width, height }); 
-                      canvasRef.current.width = width * dpr; 
-                      canvasRef.current.height = height * dpr; 
-                      canvasRef.current.style.width = `${width}px`; 
-                      canvasRef.current.style.height = `${height}px`; 
-                      const ctx = canvasRef.current.getContext('2d'); 
-                      if (ctx) ctx.scale(dpr, dpr); 
-                      requestDraw(); 
-                  } 
-              }; 
-
-              resizeObserver = new ResizeObserver((entries) => { 
-                  if (entries.length === 0 || !entries[0].contentRect) return; 
-                  const { width, height } = entries[0].contentRect; 
-                  if (width > 0 && height > 0) { 
-                      handleResize(width, height); 
-                  } 
-              }); 
-              resizeObserver.observe(container); 
 
               chart.subscribeClick(handleChartClick);
 
@@ -710,41 +707,66 @@ const FinancialChartComponent: React.FC<ChartProps> = (props) => {
                       } 
                       window.dispatchEvent(new CustomEvent('chart-sync-crosshair', { detail: { point: { time: (param.time as any) * 1000, price: price, x: param.point.x, y: param.point.y }, sourceId: propsRef.current.id } })); 
                   } 
-              }); 
+              });
+
+              // Force series re-init if it was waiting for chart
+              setReinitCount(c => c + 1);
+
           } catch (e) {
               console.error("Critical: Chart Initialization Failed", e);
           }
       };
 
-      // Wrap in requestAnimationFrame to ensure DOM is ready
-      requestAnimationFrame(initChart);
+      // Set up ResizeObserver FIRST
+      if (chartContainerRef.current) {
+          resizeObserver = new ResizeObserver((entries) => { 
+              if (!isMounted || entries.length === 0 || !entries[0].contentRect) return; 
+              const { width, height } = entries[0].contentRect; 
+              
+              if (width > 0 && height > 0) { 
+                  if (!chart) {
+                      initChart();
+                  } else {
+                      handleResize(width, height); 
+                  }
+              } 
+          }); 
+          resizeObserver.observe(chartContainerRef.current);
+      }
 
       return () => { 
           isMounted = false;
+          
+          // CRITICAL: Explicit Nullification (Mandate: DOM Exception Fix)
+          // This must be the very first thing in the cleanup to prevent React 
+          // from trying to reconcile nodes that the chart library still thinks it owns.
+          if (chartRef.current) {
+              try {
+                  chartRef.current.remove();
+              } catch (e) {
+                  console.warn("Chart removal error:", e);
+              }
+              chartRef.current = null; 
+              seriesRef.current = null; 
+              volumeSeriesRef.current = null;
+              smaSeriesRef.current = null;
+              drawingsPrimitiveRef.current = null;
+          }
+
           window.removeEventListener('chart-sync-range', onSyncRange); 
           window.removeEventListener('chart-sync-crosshair', onSyncCrosshair); 
 
-          if (chart) {
-              try {
-                  if (resizeObserver) resizeObserver.disconnect(); 
-                  if (rangeChangeTimeout.current) clearTimeout(rangeChangeTimeout.current); 
-                  if (rangeDebounceTimeout.current) clearTimeout(rangeDebounceTimeout.current); 
-                  if (rafId.current) cancelAnimationFrame(rafId.current); 
-
-                  if (registry && registry.current) { 
-                      registry.current.clear(); 
-                  } 
-
-                  chart.remove(); 
-                  chartRef.current = null; 
-                  seriesRef.current = null; 
-                  volumeSeriesRef.current = null;
-                  smaSeriesRef.current = null;
-                  drawingsPrimitiveRef.current = null;
-              } catch (e) {
-                  console.warn("Chart cleanup warning:", e);
-              }
+          if (resizeObserver) {
+              resizeObserver.disconnect();
           }
+
+          if (rangeChangeTimeout.current) clearTimeout(rangeChangeTimeout.current); 
+          if (rangeDebounceTimeout.current) clearTimeout(rangeDebounceTimeout.current); 
+          if (rafId.current) cancelAnimationFrame(rafId.current); 
+
+          if (registry && registry.current) { 
+              registry.current.clear(); 
+          } 
       }; 
   }, []);
 
@@ -921,11 +943,15 @@ const FinancialChartComponent: React.FC<ChartProps> = (props) => {
   const handleTextSubmit = async (e?: React.FormEvent) => { e?.preventDefault(); const stateSnapshot = { ...textInputState }; setTextInputState(null); if (stateSnapshot && stateSnapshot.point && selectedDrawingId) { const d = drawings.find(dr => dr.id === selectedDrawingId); if (d) { const newDrawings = drawings.map(dr => dr.id === selectedDrawingId ? { ...dr, properties: { ...dr.properties, text: stateSnapshot.text } } : dr); onUpdateDrawings(newDrawings); onActionStart?.(); } } };
 
   return (
-    <div className="relative w-full h-full trading-chart-container" onContextMenu={(e) => e.preventDefault()}>
+    <div 
+      className="relative w-full h-full trading-chart-container" 
+      onContextMenu={(e) => e.preventDefault()}
+      onMouseMove={handleContainerMouseMove}
+    >
       <div 
         ref={chartContainerRef} 
         className="w-full h-full relative" 
-        onMouseMove={handleContainerMouseMove}
+        style={{ transition: 'none' }}
       />
       <canvas 
         ref={canvasRef} 
@@ -1024,4 +1050,20 @@ const FinancialChartComponent: React.FC<ChartProps> = (props) => {
   );
 };
 
-export const FinancialChart = React.memo(FinancialChartComponent);
+export const FinancialChart = React.memo(FinancialChartComponent, (prev, next) => {
+    // Only re-render if critical props change (Mandate: DOM Exception Fix)
+    // This prevents React from thrashing the DOM during high-frequency updates (Replay/Sync)
+    return (
+        prev.id === next.id &&
+        prev.timeframe === next.timeframe &&
+        prev.data === next.data &&
+        prev.fullData === next.fullData &&
+        prev.activeToolId === next.activeToolId &&
+        prev.config === next.config &&
+        prev.drawings === next.drawings &&
+        prev.selectedDrawingId === next.selectedDrawingId &&
+        prev.isReplaySelecting === next.isReplaySelecting &&
+        prev.isPlaying === next.isPlaying &&
+        prev.isAdvancedReplay === next.isAdvancedReplay
+    );
+});

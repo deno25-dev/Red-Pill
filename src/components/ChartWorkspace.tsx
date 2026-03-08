@@ -79,6 +79,25 @@ const GhostHeader: React.FC<{ tabId: string, initialPrice: number, initialPrev: 
     // Store prev price to calc change dynamically
     const prevPriceRef = useRef(initialPrev);
 
+    // CRITICAL: Synchronize initial/prop changes via Direct DOM (Mandate: DOM Exception Fix)
+    // We set the text via useLayoutEffect to avoid React reconciliation conflicts with innerText.
+    React.useLayoutEffect(() => {
+        if (priceRef.current) priceRef.current.innerText = initialPrice.toFixed(2);
+        
+        if (changeRef.current) {
+            const initialChange = initialPrice - initialPrev;
+            const initialPct = initialPrev !== 0 ? (initialChange / initialPrev) * 100 : 0;
+            const sign = initialChange > 0 ? '+' : '';
+            changeRef.current.innerText = `${sign}${initialChange.toFixed(2)} (${initialPct.toFixed(2)}%)`;
+        }
+
+        if (volRef.current) {
+            volRef.current.innerText = initialVol.toFixed(0);
+        }
+        
+        prevPriceRef.current = initialPrev;
+    }, [initialPrice, initialPrev, initialVol]);
+
     useEffect(() => {
         const handleTick = (e: any) => {
             if (e.detail.tabId !== tabId) return;
@@ -128,24 +147,23 @@ const GhostHeader: React.FC<{ tabId: string, initialPrice: number, initialPrev: 
         return () => window.removeEventListener('replay-tick', handleTick);
     }, [tabId]);
 
-    // Initial Static Render
+    // Initial Static Render (Classes only, NO TEXT CHILDREN)
     const initialChange = initialPrice - initialPrev;
-    const initialPct = initialPrev !== 0 ? (initialChange / initialPrev) * 100 : 0;
     const isUp = initialChange >= 0;
 
     return (
         <div className="flex items-center gap-4">
             <div className="flex items-baseline gap-3">
                 <span ref={priceRef} className={`text-sm font-mono font-bold ${isUp ? 'text-emerald-400' : 'text-red-400'}`}>
-                    {initialPrice.toFixed(2)}
+                    {/* Ghost Node: React must not manage children here */}
                 </span>
                 <span ref={changeRef} className={`text-xs font-medium ${isUp ? 'text-emerald-500' : 'text-red-500'}`}>
-                    {initialChange > 0 ? '+' : ''}{initialChange.toFixed(2)} ({initialPct.toFixed(2)}%)
+                    {/* Ghost Node: React must not manage children here */}
                 </span>
             </div>
             <div className="h-4 w-px bg-slate-600"></div>
             <div className="text-[10px] text-slate-400">
-                Vol: <span ref={volRef} className="text-slate-300 font-mono">{initialVol.toFixed(0)}</span>
+                Vol: <span ref={volRef} className="text-slate-300 font-mono"></span>
             </div>
             <div className="h-4 w-px bg-slate-600 hidden">
                <span ref={timeRef}></span>
