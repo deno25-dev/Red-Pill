@@ -637,21 +637,28 @@ const FinancialChartComponent: React.FC<ChartProps> = (props) => {
 
           const startTime = performance.now(); 
 
+          // EXPLICIT THEME COLORS (Mandate: Fix Canvas Underfill)
+          // Lightweight-charts does not reliably inherit CSS variables.
+          const isLight = config?.theme === 'light';
+          const bgColor = isLight ? '#F8FAFC' : '#0f172a';
+          const textColor = isLight ? '#1E293B' : '#94A3B8';
+          const borderColor = isLight ? '#CBD5E1' : '#334155';
+
           try {
               chart = createChart(container, { 
                   layout: { 
-                      background: { type: ColorType.Solid, color: 'var(--app-bg)' }, 
-                      textColor: 'var(--text-secondary)', 
+                      background: { type: ColorType.Solid, color: bgColor }, 
+                      textColor: textColor, 
                   }, 
                   grid: { 
-                      vertLines: { color: 'var(--border-color)' }, 
-                      horzLines: { color: 'var(--border-color)' } 
+                      vertLines: { color: isLight ? 'rgba(0,0,0,0.05)' : 'rgba(148, 163, 184, 0.1)' }, 
+                      horzLines: { color: isLight ? 'rgba(0,0,0,0.05)' : 'rgba(148, 163, 184, 0.1)' } 
                   }, 
                   width: width, 
                   height: height, 
                   crosshair: { mode: CrosshairMode.Normal }, 
-                  timeScale: { borderColor: 'var(--border-color)', timeVisible: true, secondsVisible: false }, 
-                  rightPriceScale: { borderColor: 'var(--border-color)' }, 
+                  timeScale: { borderColor: borderColor, timeVisible: true, secondsVisible: false }, 
+                  rightPriceScale: { borderColor: borderColor }, 
                   watermark: { visible: false }, 
               } as any); 
 
