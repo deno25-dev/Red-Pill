@@ -628,10 +628,6 @@ ipcMain.handle('orders:sync', async (event, orders) => {
     } catch (e) { return { success: false, error: e.message }; }
 });
 
-app.whenReady().then(() => {
-  createWindow();
-});
-
 // --- LANE 3: VAULT IPC HANDLERS ---
 ipcMain.handle('vault:save', async (event, id, type, content) => {
     try {
@@ -666,4 +662,122 @@ ipcMain.handle('vault:delete-by-type', async (event, type) => {
     } catch (e) { return { success: false, error: e.message }; }
 });
 
-app.on('window-all-closed', () => { if (process.platform !== 'darwin') app.quit(); });
+// --- LANE 4: BINANCE WEBSOCKET STREAMING (The Heartbeat) ---
+const WebSocket = require('ws');
+
+let binanceWs = null;
+let tickerRegistry = {};
+let lastSentSnapshot = '';
+let marketBroadcastInterval = null;
+let isMarketPanelVisible = false;
+
+const DEFAULT_SYMBOLS = [
+    'BTCUSDT', 'ETHUSDT', 'SOLUSDT', 'BNBUSDT', 'XRPUSDT',
+    'ADAUSDT', 'DOGEUSDT', 'AVAXUSDT', 'DOTUSDT', 'MATICUSDT',
+    'LINKUSDT', 'LTCUSDT', 'UNIUSDT', 'ATOMUSDT'
+];
+
+const initBinanceWebSocket = () => {
+    if (binanceWs) {
+        binanceWs.close();
+    }
+
+    console.log('[Lane 4] Connecting to Binance WebSocket (miniTicker stream)...');
+    
+    // Use !miniTicker@arr for all symbols in one stream
+    binanceWs = new WebSocket('wss://stream.binance.com:9443/ws/!miniTicker@arr');
+
+    binanceWs.on('open', () => {
+        console.log('[Lane 4] WebSocket connected - receiving miniTicker stream');
+    });
+
+    binanceWs.on('message', (data) => {
+        try {
+            const messages = JSON.parse(data);
+            
+            if (!Array.isArray(messages)) return;
+
+            // Process each ticker in the batch
+            for (const msg of messages) {
+                // Filter to only USDT pairs to reduce noise
+                if (!msg.s || !msg.s.endsWith('USDT')) continue;
+                
+                // Update registry with latest tick
+                tickerRegistry[msg.s] = {
+                    symbol: msg.s,
+                    lastPrice: msg.c,
+                    priceChange: msg.p,
+                    priceChangePercent: msg.P,
+                    highPrice: msg.h,
+                    lowPrice: msg.l,
+                    volume: msg.v,
+                    quoteVolume: msg.q
+                };
+            }
+        } catch (e) {
+            // Ignore parse errors
+        }
+    });
+
+    binanceWs.on('error', (err) => {
+        console.error('[Lane 4] WebSocket error:', err.message);
+    });
+
+    binanceWs.on('close', () => {
+        console.log('[Lane 4] WebSocket closed, reconnecting in 3s...');
+        setTimeout(initBinanceWebSocket, 3000);
+    });
+};
+
+// Throttled broadcast - check for changes and send every 250ms
+const startMarketBroadcast = () => {
+    if (marketBroadcastInterval) return;
+    
+    marketBroadcastInterval = setInterval(() => {
+        // Skip if panel is not visible (performance optimization)
+        if (!isMarketPanelVisible) return;
+        
+        // Skip if no data
+        const keys = Object.keys(tickerRegistry);
+        if (keys.length === 0) return;
+
+        // Create snapshot and check if changed
+        const snapshot = JSON.stringify(tickerRegistry);
+        
+        // Only send if data has changed
+        if (snapshot !== lastSentSnapshot) {
+            lastSentSnapshot = snapshot;
+            
+            if (mainWindow && mainWindow.webContents && !mainWindow.webContents.isDestroyed()) {
+                mainWindow.webContents.send('market:update', tickerRegistry);
+            }
+        }
+    }, 250);
+};
+
+// IPC to toggle market panel visibility
+ipcMain.on('market:set-visible', (event, visible) => {
+    isMarketPanelVisible = visible;
+    console.log(`[Lane 4] Market panel visibility: ${visible}`);
+});
+
+// Initial broadcast trigger
+ipcMain.handle('market:get-initial', async () => {
+    return { success: true, data: tickerRegistry };
+});
+
+// Start WebSocket after window loads
+app.whenReady().then(() => {
+    createWindow();
+    
+    mainWindow.webContents.on('did-finish-load', () => {
+        initBinanceWebSocket();
+        startMarketBroadcast();
+    });
+});
+
+app.on('window-all-closed', () => { 
+    if (binanceWs) binanceWs.close();
+    if (marketBroadcastInterval) clearInterval(marketBroadcastInterval);
+    if (process.platform !== 'darwin') app.quit(); 
+});

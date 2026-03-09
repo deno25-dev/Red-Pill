@@ -1,7 +1,88 @@
-import React, { useMemo, useState, useRef } from 'react';
+import React, { useMemo, useState, useRef, useEffect, memo } from 'react';
 import { ChevronDown, ChevronUp, Activity, TrendingUp, TrendingDown, Wifi, WifiOff, Plus, Trash2, X, Loader2 } from 'lucide-react';
 import { useMarketPrices } from '../hooks/useLiveData';
 import { MarketOfflineFallback } from './MarketOfflineFallback';
+
+interface DisplayTicker {
+  originalSymbol: string;
+  symbol: string;
+  price: number;
+  change: number;
+  changePct: number;
+  high: number;
+  low: number;
+  volume: number;
+  quoteVolume: number;
+}
+
+interface TickerRowProps {
+  ticker: DisplayTicker;
+  isCurrent: boolean;
+  isDeletable: boolean;
+  onRemove: (symbol: string) => void;
+}
+
+const formatCurrency = (val: number) => {
+    if (val < 1) return val.toFixed(4);
+    if (val > 1000) return new Intl.NumberFormat('en-US', { style: 'currency', currency: 'USD', maximumFractionDigits: 2 }).format(val);
+    return val.toFixed(2);
+};
+
+const formatVolume = (val: number) => {
+    if (val >= 1000000000) return (val / 1000000000).toFixed(2) + 'B';
+    if (val >= 1000000) return (val / 1000000).toFixed(2) + 'M';
+    if (val >= 1000) return (val / 1000).toFixed(2) + 'K';
+    return val.toFixed(0);
+};
+
+// Memoized TickerRow - only re-renders when this row's data changes
+const TickerRow = memo<TickerRowProps>(({ ticker, isCurrent, isDeletable, onRemove }) => {
+    const isUp = ticker.change >= 0;
+    
+    return (
+        <tr 
+            className={`group hover:bg-[#1e293b]/30 transition-colors ${isCurrent ? 'bg-[#1e293b]/40 border-l-2 border-blue-500' : ''}`}
+        >
+            <td className="px-4 py-2 font-bold flex items-center gap-2">
+                <span className={isCurrent ? 'text-blue-300' : 'text-slate-200'}>{ticker.symbol}</span>
+                {isCurrent && <span className="text-[9px] bg-blue-900/40 text-blue-400 px-1 rounded">Active</span>}
+            </td>
+            <td className="px-4 py-2 text-right font-mono text-slate-200">{formatCurrency(ticker.price)}</td>
+            <td className="px-4 py-2 text-right">
+                <div className={`flex items-center justify-end gap-1 ${isUp ? 'text-emerald-400' : 'text-red-400'}`}>
+                    {isUp ? <TrendingUp size={12} /> : <TrendingDown size={12} />}
+                    <span className="font-bold">{ticker.changePct.toFixed(2)}%</span>
+                </div>
+            </td>
+            <td className="px-4 py-2 text-right font-mono text-slate-400">{formatCurrency(ticker.high)}</td>
+            <td className="px-4 py-2 text-right font-mono text-slate-400">{formatCurrency(ticker.low)}</td>
+            <td className="px-4 py-2 text-right font-mono text-slate-500">
+                {formatVolume(ticker.quoteVolume)}
+            </td>
+            <td className="px-2 text-center">
+                {isDeletable && (
+                    <button 
+                        onClick={(e) => { e.stopPropagation(); onRemove(ticker.originalSymbol); }}
+                        className="opacity-0 group-hover:opacity-100 p-1.5 text-slate-500 hover:text-red-400 hover:bg-red-900/20 rounded transition-all"
+                        title="Remove symbol"
+                    >
+                        <Trash2 size={12} />
+                    </button>
+                )}
+            </td>
+        </tr>
+    );
+}, (prev, next) => {
+    // Custom comparison - only re-render if price or changePct changed
+    return (
+        prev.ticker.price === next.ticker.price &&
+        prev.ticker.changePct === next.ticker.changePct &&
+        prev.isCurrent === next.isCurrent &&
+        prev.isDeletable === next.isDeletable
+    );
+});
+
+TickerRow.displayName = 'TickerRow';
 
 interface StatsPanelProps {
   currentSymbol: string;
@@ -10,7 +91,7 @@ interface StatsPanelProps {
 }
 
 export const RecentMarketDataPanel: React.FC<StatsPanelProps> = ({ currentSymbol, isOpen, onToggle }) => {
-  // Consuming the upgraded hook with Smart Fetch capabilities
+  // Consuming the upgraded hook with WebSocket capabilities
   const { 
       tickers, 
       isConnected, 
@@ -32,12 +113,18 @@ export const RecentMarketDataPanel: React.FC<StatsPanelProps> = ({ currentSymbol
   const startY = useRef(0);
   const startHeight = useRef(0);
 
+  // Notify main process of panel visibility for performance optimization
+  useEffect(() => {
+    const electron = (window as any).electronAPI;
+    if (electron && electron.setMarketPanelVisible) {
+        electron.setMarketPanelVisible(isOpen);
+    }
+  }, [isOpen]);
+
   const displayTickers = useMemo(() => {
     if (!tickers) return [];
     
-    // Transform API data to display format
     return tickers.map(t => {
-      // Normalize symbol for display (BTCUSDT -> BTC/USDT)
       let displaySymbol = t.symbol;
       if (t.symbol.endsWith('USDT')) {
          displaySymbol = t.symbol.replace('USDT', '/USDT');
@@ -55,30 +142,16 @@ export const RecentMarketDataPanel: React.FC<StatsPanelProps> = ({ currentSymbol
         changePct: parseFloat(t.priceChangePercent),
         high: parseFloat(t.highPrice),
         low: parseFloat(t.lowPrice),
-        volume: parseFloat(t.volume), // Base volume
-        quoteVolume: parseFloat(t.quoteVolume) // USDT volume
+        volume: parseFloat(t.volume),
+        quoteVolume: parseFloat(t.quoteVolume)
       };
     });
   }, [tickers]);
 
-  // Helper to check if a live ticker matches the current local chart
   const isMatch = (liveSymbol: string) => {
       const normalizedLocal = currentSymbol.replace(/[^a-zA-Z0-9]/g, '').toUpperCase();
       return liveSymbol === normalizedLocal || 
              (normalizedLocal.length <= 5 && liveSymbol === `${normalizedLocal}USDT`);
-  };
-
-  const formatCurrency = (val: number) => {
-      if (val < 1) return val.toFixed(4);
-      if (val > 1000) return new Intl.NumberFormat('en-US', { style: 'currency', currency: 'USD', maximumFractionDigits: 2 }).format(val);
-      return val.toFixed(2);
-  };
-
-  const formatVolume = (val: number) => {
-      if (val >= 1000000000) return (val / 1000000000).toFixed(2) + 'B';
-      if (val >= 1000000) return (val / 1000000).toFixed(2) + 'M';
-      if (val >= 1000) return (val / 1000).toFixed(2) + 'K';
-      return val.toFixed(0);
   };
 
   const handleAddSubmit = (e: React.FormEvent) => {
@@ -257,40 +330,17 @@ export const RecentMarketDataPanel: React.FC<StatsPanelProps> = ({ currentSymbol
                                     </tr>
                                 ) : (
                                     displayTickers.map((t) => {
-                                        const isUp = t.change >= 0;
                                         const isCurrent = isMatch(t.originalSymbol);
                                         const isDeletable = watchedSymbols.includes(t.originalSymbol);
                                         
                                         return (
-                                            <tr key={t.symbol} className={`group hover:bg-[#1e293b]/30 transition-colors ${isCurrent ? 'bg-[#1e293b]/40 border-l-2 border-blue-500' : ''}`}>
-                                                <td className="px-4 py-2 font-bold flex items-center gap-2">
-                                                    <span className={isCurrent ? 'text-blue-300' : 'text-slate-200'}>{t.symbol}</span>
-                                                    {isCurrent && <span className="text-[9px] bg-blue-900/40 text-blue-400 px-1 rounded">Active</span>}
-                                                </td>
-                                                <td className="px-4 py-2 text-right font-mono text-slate-200">{formatCurrency(t.price)}</td>
-                                                <td className="px-4 py-2 text-right">
-                                                    <div className={`flex items-center justify-end gap-1 ${isUp ? 'text-emerald-400' : 'text-red-400'}`}>
-                                                        {isUp ? <TrendingUp size={12} /> : <TrendingDown size={12} />}
-                                                        <span className="font-bold">{t.changePct.toFixed(2)}%</span>
-                                                    </div>
-                                                </td>
-                                                <td className="px-4 py-2 text-right font-mono text-slate-400">{formatCurrency(t.high)}</td>
-                                                <td className="px-4 py-2 text-right font-mono text-slate-400">{formatCurrency(t.low)}</td>
-                                                <td className="px-4 py-2 text-right font-mono text-slate-500">
-                                                    {formatVolume(t.quoteVolume)}
-                                                </td>
-                                                <td className="px-2 text-center">
-                                                    {isDeletable && (
-                                                        <button 
-                                                            onClick={(e) => { e.stopPropagation(); removeSymbol(t.originalSymbol); }}
-                                                            className="opacity-0 group-hover:opacity-100 p-1.5 text-slate-500 hover:text-red-400 hover:bg-red-900/20 rounded transition-all"
-                                                            title="Remove symbol"
-                                                        >
-                                                            <Trash2 size={12} />
-                                                        </button>
-                                                    )}
-                                                </td>
-                                            </tr>
+                                            <TickerRow
+                                                key={t.originalSymbol}
+                                                ticker={t}
+                                                isCurrent={isCurrent}
+                                                isDeletable={isDeletable}
+                                                onRemove={removeSymbol}
+                                            />
                                         );
                                     })
                                 )}

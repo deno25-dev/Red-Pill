@@ -1,7 +1,5 @@
-import { useState, useCallback } from 'react';
+import { useState, useCallback, useEffect, useRef } from 'react';
 import { useOnlineStatus } from './useOnlineStatus';
-import { ConnectionError } from '../utils/errors';
-import { useSmartFetch } from './useSmartFetch';
 
 export interface LiveTicker {
   symbol: string;
@@ -23,10 +21,8 @@ const DEFAULT_SYMBOLS = [
 const STORAGE_KEY = 'redpill_market_symbols';
 
 export const useMarketPrices = (userSymbol?: string) => {
-  // Network Guard
   const isConnected = useOnlineStatus();
   
-  // Persistence
   const [watchedSymbols, setWatchedSymbols] = useState<string[]>(() => {
       try {
           const saved = localStorage.getItem(STORAGE_KEY);
@@ -36,69 +32,53 @@ export const useMarketPrices = (userSymbol?: string) => {
       }
   });
 
-  // Track the last successful update time separately from the fetch cycle
   const [lastUpdated, setLastUpdated] = useState<number>(Date.now());
-  
-  // Track previous prices for tick direction (optional, but good for future)
-  // const prevPrices = useRef<Record<string, number>>({});
+  const [tickers, setTickers] = useState<LiveTicker[]>([]);
+  const [isSyncing] = useState(false);
+  const [isSettling, setIsSettling] = useState(true);
+  const hasInitialData = useRef(false);
 
-  // 1. Define the atomic fetch operation
-  const fetchMarketData = useCallback(async (): Promise<LiveTicker[]> => {
-    // Construct symbol list
-    const symbolsToFetch = new Set(watchedSymbols);
-    
-    // Add User Symbol if relevant
-    if (userSymbol) {
-      const normalized = userSymbol.replace(/[^a-zA-Z0-9]/g, '').toUpperCase();
-      if (normalized.length <= 5 && !normalized.endsWith('USDT') && !normalized.endsWith('USD')) {
-         symbolsToFetch.add(`${normalized}USDT`);
-      } else {
-         symbolsToFetch.add(normalized);
-      }
+  const getElectronAPI = () => {
+    const api = (window as any).electronAPI;
+    return api && api.onMarketUpdate ? api : null;
+  };
+
+  useEffect(() => {
+    const electron = getElectronAPI();
+    if (!electron) {
+        setIsSettling(false);
+        return;
     }
 
-    if (symbolsToFetch.size === 0) return [];
-
-    const symbolParam = JSON.stringify(Array.from(symbolsToFetch));
-    const url = `https://api.binance.com/api/v3/ticker/24hr?symbols=${symbolParam}`;
-    
-    const response = await fetch(url).catch((e) => {
-        throw new ConnectionError(`Network request failed: ${e.message}`);
+    electron.marketGetInitial().then((result: any) => {
+        if (result.success && result.data) {
+            const buffer = result.data;
+            const symbolList = Object.keys(buffer).map(key => buffer[key]);
+            if (symbolList.length > 0) {
+                setTickers(symbolList);
+                setLastUpdated(Date.now());
+                hasInitialData.current = true;
+                setIsSettling(false);
+            }
+        }
     });
 
-    if (!response.ok) {
-        if (response.status === 429) {
-             throw new ConnectionError("Rate limited (429). Backing off.");
-        }
-        throw new ConnectionError(`Market data fetch failed: ${response.status} ${response.statusText}`);
-    }
-    
-    const data = await response.json();
-    
-    if (Array.isArray(data)) {
+    const unsubscribe = electron.onMarketUpdate((data: Record<string, LiveTicker>) => {
+        const symbolList = Object.keys(data).map(key => data[key]);
+        setTickers(symbolList);
         setLastUpdated(Date.now());
-        // Simple cache update logic could go here
-        return data;
-    }
-    
-    throw new Error("Invalid API response format");
-  }, [watchedSymbols, userSymbol]);
+        
+        if (!hasInitialData.current && symbolList.length > 0) {
+            hasInitialData.current = true;
+            setIsSettling(false);
+        }
+    });
 
-  // 2. Orchestrate with useSmartFetch
-  const { 
-    data: tickers, 
-    error, 
-    isLoading: isSyncing, 
-    isSettling, 
-    retry 
-  } = useSmartFetch<LiveTicker[]>(fetchMarketData, isConnected, {
-    baseInterval: 30000,    // 30s normal polling
-    settlingDelay: 2000,    // 2s surge guard
-    initialRetryDelay: 5000, // 5s wait on first error
-    maxRetryDelay: 60000     // Cap at 60s
-  });
+    return () => {
+        unsubscribe();
+    };
+  }, []);
 
-  // 3. Helper Functions
   const addSymbol = useCallback((input: string) => {
       const normalized = input.trim().replace(/[^a-zA-Z0-9]/g, '').toUpperCase();
       if (!normalized) return;
@@ -114,9 +94,7 @@ export const useMarketPrices = (userSymbol?: string) => {
           localStorage.setItem(STORAGE_KEY, JSON.stringify(newList));
           return newList;
       });
-      // Trigger immediate fetch to populate new symbol
-      retry();
-  }, [retry]);
+  }, []);
 
   const removeSymbol = useCallback((symbol: string) => {
       setWatchedSymbols(prev => {
@@ -126,16 +104,23 @@ export const useMarketPrices = (userSymbol?: string) => {
       });
   }, []);
 
+  const refetch = useCallback(() => {
+      const electron = getElectronAPI();
+      if (electron) {
+          electron.marketGetInitial();
+      }
+  }, []);
+
   return {
     tickers,
     isConnected,
     isSyncing,
     isSettling,
     lastUpdated,
-    error: error ? error.message : null,
+    error: null,
     addSymbol,
     removeSymbol,
     watchedSymbols,
-    refetch: retry
+    refetch
   };
 };

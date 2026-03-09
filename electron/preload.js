@@ -142,4 +142,14 @@ contextBridge.exposeInMainWorld('electronAPI', {
             ipcRenderer.removeListener(channel, subscription);
         };
     },
+
+    // --- Lane 4: Market Data (Throttled WebSocket) ---
+    onMarketUpdate: (callback) => {
+        const channel = 'market:update';
+        const subscription = (event, data) => callback(data);
+        ipcRenderer.on(channel, subscription);
+        return () => ipcRenderer.removeListener(channel, subscription);
+    },
+    setMarketPanelVisible: (visible) => ipcRenderer.send('market:set-visible', visible),
+    marketGetInitial: () => ipcRenderer.invoke('market:get-initial'),
 });
