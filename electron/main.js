@@ -1,4 +1,5 @@
 const { app, BrowserWindow, ipcMain, dialog, shell } = require('electron');
+const { Worker } = require('worker_threads');
 const path = require('path');
 const fs = require('fs');
 const { initAssetIndex, refreshAssetIndex, listAssets } = require('./db/assetIndex');
@@ -13,6 +14,7 @@ let internalLibraryStorage = [];
 
 // --- ABSOLUTE PATH SOURCE OF TRUTH (Mandate 0.35.3A) ---
 const getStorageRoot = () => path.join(app.getPath('userData'), 'RedPill_Storage');
+const getCacheDir = () => path.join(getStorageRoot(), 'Cache'); // NEW: Cache Directory
 const getAssetsDir = () => {
     const assetsPath = path.join(__dirname, '..', 'Assets');
     console.log('[Scanner] Target Assets Directory:', assetsPath);
@@ -135,6 +137,65 @@ ipcMain.handle('assets:list', async () => {
     } catch (e) {
         return { success: false, error: e.message };
     }
+});
+
+// --- HEAVY LIFTER: CSV INGESTION PIPELINE (REGISTERED EARLY) ---
+console.log('[IPC] Registering file:ingest handler...');
+ipcMain.handle('file:ingest', async (event, filePath) => {
+    console.log(`[IPC] Ingest request received for: ${filePath}`);
+    return new Promise((resolve, reject) => {
+        try {
+            validatePath(filePath);
+            
+            // Spawn Worker
+            // Note: path.join(__dirname, 'workers', 'ingestion.js')
+            const workerPath = path.join(__dirname, 'workers', 'ingestion.js');
+            console.log(`[IPC] Spawning worker: ${workerPath}`);
+            const worker = new Worker(workerPath);
+            const cacheDir = getCacheDir();
+
+            // Listen for messages from the worker
+            worker.on('message', (msg) => {
+                if (msg.type === 'progress') {
+                    // Forward progress to renderer
+                    if (mainWindow) {
+                        mainWindow.webContents.send('ingest-progress', { 
+                            progress: msg.progress, 
+                            status: msg.status 
+                        });
+                    }
+                } else if (msg.type === 'success') {
+                    console.log(`[IPC] Ingest success: ${filePath}`);
+                    worker.terminate();
+                    resolve({ success: true, data: msg.data, fromCache: msg.fromCache });
+                } else if (msg.type === 'error') {
+                    console.error(`[IPC] Ingest worker error: ${msg.error}`);
+                    worker.terminate();
+                    resolve({ success: false, error: msg.error });
+                }
+            });
+
+            worker.on('error', (err) => {
+                console.error(`[IPC] Ingest worker thread error:`, err);
+                worker.terminate();
+                resolve({ success: false, error: err.message });
+            });
+
+            worker.on('exit', (code) => {
+                if (code !== 0) {
+                    console.error(`[IPC] Ingest worker exit code: ${code}`);
+                    resolve({ success: false, error: `Worker stopped with exit code ${code}` });
+                }
+            });
+
+            // Start the job
+            worker.postMessage({ type: 'start', payload: { filePath, cacheDir } });
+
+        } catch (e) {
+            console.error(`[IPC] Ingest initialization failed:`, e);
+            resolve({ success: false, error: e.message });
+        }
+    });
 });
 
 ipcMain.handle('get-storage-path', () => getStorageRoot());

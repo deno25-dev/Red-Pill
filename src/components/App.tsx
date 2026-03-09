@@ -121,6 +121,10 @@ const App: React.FC = () => {
   const [lastError, setLastError] = useState<string | null>(null);
   const [chartRenderTime, setChartRenderTime] = useState<number | null>(null);
 
+  // Heavy Lifter State (Ingestion)
+  const [loadingProgress, setLoadingProgress] = useState<number>(0);
+  const [loadingStatus, setLoadingStatus] = useState<string>('');
+
   // Replay Time Refs (Mandate: Timestamp-Anchored Replay)
   const replayTimeRefs = useRef<Record<string, React.MutableRefObject<number | null>>>({});
 
@@ -761,6 +765,8 @@ const App: React.FC = () => {
       setLoading(true);
       setFilePanelOverride(null);
       setFilePanelFilter(null);
+      setLoadingProgress(0); // Reset progress
+      setLoadingStatus('Initializing...');
       
       debugLog('Data', `Starting file stream for ${fileName}`);
       try {
@@ -772,9 +778,44 @@ const App: React.FC = () => {
               filePath = fileSource.path;
           }
 
-          const result = await loadProtectedSession(actualSource, CHUNK_SIZE);
-          const { rawData, cursor, leftover, fileSize } = result;
-          
+          let rawData: OHLCV[] = [];
+          let cursor = 0;
+          let leftover = '';
+          let fileSize = 0;
+
+          const electron = (window as any).electronAPI;
+          if (electron && electron.ingestFile && filePath) {
+              // --- HEAVY LIFTER PATH ---
+              setLoadingStatus('Ingesting CSV...');
+              
+              const unsubscribe = electron.onIngestProgress((status: any) => {
+                  setLoadingProgress(status.progress);
+                  setLoadingStatus(status.status);
+              });
+
+              try {
+                  const result = await electron.ingestFile(filePath);
+                  unsubscribe();
+                  
+                  if (result.success) {
+                      rawData = result.data;
+                      debugLog('Perf', `Heavy Lifter Ingested ${rawData.length} records. From Cache: ${result.fromCache}`);
+                  } else {
+                      throw new Error(result.error);
+                  }
+              } catch (e) {
+                  unsubscribe();
+                  throw e;
+              }
+          } else {
+              // --- LEGACY/WEB PATH ---
+              const result = await loadProtectedSession(actualSource, CHUNK_SIZE);
+              rawData = result.rawData;
+              cursor = result.cursor;
+              leftover = result.leftover;
+              fileSize = result.fileSize;
+          }
+
           let displayTitle = getBaseSymbolName(fileName);
           if ((!displayTitle || displayTitle.trim() === '') && explorerFolderName && explorerFolderName !== 'Selected Folder') {
               displayTitle = explorerFolderName;
@@ -800,11 +841,20 @@ const App: React.FC = () => {
               cursor: cursor,
               leftover: leftover,
               isLoading: false,
-              hasMore: cursor > 0,
+              hasMore: cursor > 0, // Heavy Lifter returns all data, so hasMore is false if using it? 
+              // Wait, if using Heavy Lifter, cursor is 0. 
+              // If we have ALL data, we should set hasMore to false.
+              // If we have a chunk, hasMore is true.
+              // Logic check:
+              // If rawData.length matches file lines (approx), it's full.
+              // Simple heuristic: If using Heavy Lifter, we have all data.
               fileSize
           };
 
           if (preservedReplay?.replayGlobalTime) {
+              // Replay sync logic (unchanged, but optimized if we have full data)
+              // If Heavy Lifter used, currentRaw is ALREADY full history, so we don't need to load chunks.
+              // Only loop if hasMore is true.
               const target = preservedReplay.replayGlobalTime;
               let attempts = 0;
               const MAX_ATTEMPTS = 5; 
@@ -943,6 +993,8 @@ const App: React.FC = () => {
           alert("Failed to load file.");
       } finally {
           setLoading(false);
+          setLoadingProgress(0);
+          setLoadingStatus('');
       }
   }, [explorerFolderName, activeTabId, isSymbolSync, isMasterSyncActive, layoutTabIds, isBridgeAvailable, tabs, createNewTab]);
 
@@ -1807,6 +1859,27 @@ const App: React.FC = () => {
                                 onOrderSubmit={handleOrderSubmit}
                             />
                         </Popout>
+                    )}
+
+                    {/* Heavy Lifter Progress Overlay */}
+                    {loading && loadingProgress > 0 && (
+                        <div className="absolute inset-0 z-50 flex items-center justify-center bg-black/60 backdrop-blur-sm">
+                            <div className="bg-[#1e293b] p-6 rounded-lg shadow-2xl border border-[#334155] w-96 flex flex-col gap-4">
+                                <div className="flex justify-between items-center">
+                                    <h3 className="text-white font-bold text-sm">Processing Data</h3>
+                                    <span className="text-xs text-blue-400 font-mono">{loadingProgress}%</span>
+                                </div>
+                                <div className="w-full h-2 bg-[#0f172a] rounded-full overflow-hidden">
+                                    <div 
+                                        className="h-full bg-blue-500 transition-all duration-200 ease-out"
+                                        style={{ width: `${loadingProgress}%` }}
+                                    />
+                                </div>
+                                <div className="text-xs text-slate-400 text-center animate-pulse">
+                                    {loadingStatus || 'Ingesting...'}
+                                </div>
+                            </div>
+                        </div>
                     )}
                 </div>
             );

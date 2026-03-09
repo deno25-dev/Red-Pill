@@ -61,6 +61,15 @@ contextBridge.exposeInMainWorld('electronAPI', {
     unwatchFolder: () => ipcRenderer.invoke('file:unwatch-folder'),
     readChunk: (filePath, start, length) => ipcRenderer.invoke('file:read-chunk', filePath, start, length),
     getFileDetails: (filePath) => ipcRenderer.invoke('file:get-details', filePath),
+    // --- Heavy Lifter: Ingestion ---
+    ingestFile: (filePath) => ipcRenderer.invoke('file:ingest', filePath),
+    onIngestProgress: (callback) => {
+        const channel = 'ingest-progress';
+        const subscription = (event, data) => callback(data);
+        ipcRenderer.on(channel, subscription);
+        return () => ipcRenderer.removeListener(channel, subscription);
+    },
+    
     getDefaultDatabasePath: () => ipcRenderer.invoke('get-default-database-path'),
     getDatabasePath: () => ipcRenderer.invoke('get-database-path'),
     getInternalFolders: () => ipcRenderer.invoke('get-internal-folders'),
