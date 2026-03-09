@@ -2,6 +2,10 @@ const { app, BrowserWindow, ipcMain, dialog, shell } = require('electron');
 const { Worker } = require('worker_threads');
 const path = require('path');
 const fs = require('fs');
+
+app.disableHardwareAcceleration();
+console.log('[System] Hardware acceleration disabled for stability');
+
 const { initAssetIndex, refreshAssetIndex, listAssets } = require('./db/assetIndex');
 const { initVault, saveToVault, getFromVault, deleteFromVault, deleteByTypeFromVault, getByIdFromVault } = require('./db/vault');
 const { initExplorerHandlers } = require('./explorer');
@@ -80,7 +84,7 @@ const createWindow = () => {
       } catch (err) {
         console.error('[System] Background initialization failed:', err);
       }
-    }, 1000);
+    }, 2000);
   });
   
   mainWindow.focus();
@@ -674,8 +678,17 @@ let isMarketPanelVisible = false;
 const DEFAULT_SYMBOLS = [
     'BTCUSDT', 'ETHUSDT', 'SOLUSDT', 'BNBUSDT', 'XRPUSDT',
     'ADAUSDT', 'DOGEUSDT', 'AVAXUSDT', 'DOTUSDT', 'MATICUSDT',
-    'LINKUSDT', 'LTCUSDT', 'UNIUSDT', 'ATOMUSDT'
+    'LINKUSDT', 'LTCUSDT', 'UNIUSDT', 'ATOMUSDT', 'ETCUSDT',
+    'XLMUSDT', 'NEARUSDT', 'APTUSDT', 'FILUSDT', 'ARBUSDT',
+    'OPUSDT', 'AAVEUSDT', 'MKRUSDT', 'GRTUSDT', 'ALGOUSDT',
+    'FTMUSDT', 'SANDUSDT', 'MANAUSDT', 'AXSUSDT', 'CHZUSDT',
+    'BATUSDT', 'ENJUSDT', 'ZECUSDT', 'NEOUSDT', 'COMPUSDT',
+    'DASHUSDT', 'LRCUSDT', 'SNXUSDT', 'YFIUSDT', 'ZRXUSDT',
+    '1INCHUSDT', 'CROUSDT', 'CAKEUSDT', 'LEVERUSDT', 'RDNTUSDT',
+    'IMXUSDT', 'PEPEUSDT', 'WIFUSDT', 'SUIUSDT', 'TAOUSDT'
 ];
+
+const activeSymbols = new Set(DEFAULT_SYMBOLS);
 
 const initBinanceWebSocket = () => {
     if (binanceWs) {
@@ -697,12 +710,10 @@ const initBinanceWebSocket = () => {
             
             if (!Array.isArray(messages)) return;
 
-            // Process each ticker in the batch
             for (const msg of messages) {
-                // Filter to only USDT pairs to reduce noise
                 if (!msg.s || !msg.s.endsWith('USDT')) continue;
+                if (!activeSymbols.has(msg.s)) continue;
                 
-                // Update registry with latest tick
                 tickerRegistry[msg.s] = {
                     symbol: msg.s,
                     lastPrice: msg.c,
@@ -715,7 +726,6 @@ const initBinanceWebSocket = () => {
                 };
             }
         } catch (e) {
-            // Ignore parse errors
         }
     });
 
@@ -752,7 +762,7 @@ const startMarketBroadcast = () => {
                 mainWindow.webContents.send('market:update', tickerRegistry);
             }
         }
-    }, 250);
+    }, 500);
 };
 
 // IPC to toggle market panel visibility
@@ -766,13 +776,16 @@ ipcMain.handle('market:get-initial', async () => {
     return { success: true, data: tickerRegistry };
 });
 
-// Start WebSocket after window loads
+// Start WebSocket after window loads (deferred 3s to unblock startup)
 app.whenReady().then(() => {
     createWindow();
     
     mainWindow.webContents.on('did-finish-load', () => {
-        initBinanceWebSocket();
-        startMarketBroadcast();
+        setTimeout(() => {
+            initBinanceWebSocket();
+            startMarketBroadcast();
+            console.log('[Lane 4] WebSocket initialized after deferral');
+        }, 3000);
     });
 });
 
