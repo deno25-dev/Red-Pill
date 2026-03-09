@@ -63,6 +63,7 @@ contextBridge.exposeInMainWorld('electronAPI', {
     getFileDetails: (filePath) => ipcRenderer.invoke('file:get-details', filePath),
     // --- Heavy Lifter: Ingestion ---
     ingestFile: (filePath) => ipcRenderer.invoke('file:ingest', filePath),
+    readCache: (cachePath) => ipcRenderer.invoke('file:read-cache', cachePath),
     onIngestProgress: (callback) => {
         const channel = 'ingest-progress';
         const subscription = (event, data) => callback(data);

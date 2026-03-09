@@ -58,16 +58,31 @@ const createWindow = () => {
 
   const isDev = !app.isPackaged;
 
-  if (isDev) {
-      mainWindow.webContents.openDevTools();
-  }
-
   console.log("Main Process: Attempting to load Renderer...");
   if (isDev) {
     mainWindow.loadURL('http://localhost:5173');
   } else {
     mainWindow.loadFile(path.join(app.getAppPath(), 'dist/index.html'));
   }
+  
+  // Open DevTools AFTER window finishes loading to prevent protocol errors
+  mainWindow.webContents.on('did-finish-load', () => {
+    if (isDev) {
+      mainWindow.webContents.openDevTools({ mode: 'detach' });
+    }
+    // Initialize database after window loads to unblock startup
+    setTimeout(() => {
+      try {
+        const storageRoot = getStorageRoot();
+        initAssetIndex(storageRoot);
+        initVault(storageRoot);
+        console.log('[System] Background initialization completed');
+      } catch (err) {
+        console.error('[System] Background initialization failed:', err);
+      }
+    }, 1000);
+  });
+  
   mainWindow.focus();
   initExplorerHandlers(mainWindow);
 };
@@ -154,20 +169,29 @@ ipcMain.handle('file:ingest', async (event, filePath) => {
             const worker = new Worker(workerPath);
             const cacheDir = getCacheDir();
 
+            // Throttle progress updates from worker
+            let lastProgressSent = 0;
+            const PROGRESS_THROTTLE_MS = 500;
+
             // Listen for messages from the worker
             worker.on('message', (msg) => {
                 if (msg.type === 'progress') {
-                    // Forward progress to renderer
-                    if (mainWindow) {
-                        mainWindow.webContents.send('ingest-progress', { 
-                            progress: msg.progress, 
-                            status: msg.status 
-                        });
+                    // Throttle IPC progress updates to renderer
+                    const now = Date.now();
+                    if (now - lastProgressSent > PROGRESS_THROTTLE_MS || msg.progress >= 100) {
+                        if (mainWindow) {
+                            mainWindow.webContents.send('ingest-progress', { 
+                                progress: msg.progress, 
+                                status: msg.status 
+                            });
+                        }
+                        lastProgressSent = now;
                     }
                 } else if (msg.type === 'success') {
                     console.log(`[IPC] Ingest success: ${filePath}`);
                     worker.terminate();
-                    resolve({ success: true, data: msg.data, fromCache: msg.fromCache });
+                    // Return cache file path instead of data to prevent Network Service crash
+                    resolve({ success: true, cachePath: msg.cachePath, fromCache: msg.fromCache });
                 } else if (msg.type === 'error') {
                     console.error(`[IPC] Ingest worker error: ${msg.error}`);
                     worker.terminate();
@@ -196,6 +220,19 @@ ipcMain.handle('file:ingest', async (event, filePath) => {
             resolve({ success: false, error: e.message });
         }
     });
+});
+
+// --- READ CACHE FILE (For reading cached data without crashing IPC) ---
+ipcMain.handle('file:read-cache', async (event, cachePath) => {
+    try {
+        if (!fs.existsSync(cachePath)) {
+            throw new Error(`Cache file not found: ${cachePath}`);
+        }
+        const data = fs.readFileSync(cachePath, 'utf8');
+        return { success: true, data: JSON.parse(data) };
+    } catch (e) {
+        return { success: false, error: e.message };
+    }
 });
 
 ipcMain.handle('get-storage-path', () => getStorageRoot());
@@ -593,16 +630,6 @@ ipcMain.handle('orders:sync', async (event, orders) => {
 
 app.whenReady().then(() => {
   createWindow();
-  setImmediate(() => {
-    try {
-        const storageRoot = getStorageRoot();
-        initAssetIndex(storageRoot);
-        initVault(storageRoot);
-        // runBootScan();
-    } catch (err) {
-        console.error('[System] Background initialization failed:', err);
-    }
-  });
 });
 
 // --- LANE 3: VAULT IPC HANDLERS ---

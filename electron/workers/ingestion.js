@@ -116,18 +116,26 @@ const processFile = async ({ filePath, cacheDir }) => {
         
         if (fs.existsSync(cacheFile)) {
             parentPort.postMessage({ type: 'progress', progress: 100, status: 'Loading from cache...' });
-            const raw = fs.readFileSync(cacheFile, 'utf8');
-            const data = JSON.parse(raw);
-            parentPort.postMessage({ type: 'success', data, fromCache: true });
+            // Return cache file path instead of data to prevent Network Service crash
+            parentPort.postMessage({ type: 'success', cachePath: cacheFile, fromCache: true });
             return;
         }
 
-        // 2. Stream Processing
+        // Ensure cache directory exists
+        if (!fs.existsSync(cacheDir)) {
+            fs.mkdirSync(cacheDir, { recursive: true });
+        }
+
+        // 2. Stream Processing - write directly to temp file to avoid memory explosion
         const stats = fs.statSync(filePath);
         const totalSize = stats.size;
         let processedSize = 0;
         let lineCount = 0;
-        const results = [];
+        let recordCount = 0;
+        
+        const tempFile = path.join(cacheDir, `${fileHash}.tmp`);
+        const writeStream = fs.createWriteStream(tempFile);
+        let firstRecord = true;
         
         const fileStream = fs.createReadStream(filePath);
         const rl = readline.createInterface({
@@ -137,27 +145,49 @@ const processFile = async ({ filePath, cacheDir }) => {
 
         parentPort.postMessage({ type: 'progress', progress: 0, status: 'Parsing CSV...' });
 
+        // Throttle progress updates - track last sent time
+        let lastProgressUpdate = 0;
+        const PROGRESS_THROTTLE_MS = 500;
+
         for await (const line of rl) {
-            // Basic progress estimate based on line length (approx)
-            processedSize += line.length + 1; // +1 for newline
+            processedSize += line.length + 1;
             lineCount++;
 
             const parsed = parseLine(line);
             if (parsed) {
-                results.push(parsed);
+                // Stream directly to file instead of holding in memory
+                if (!firstRecord) writeStream.write(',');
+                writeStream.write(JSON.stringify(parsed));
+                firstRecord = false;
+                recordCount++;
             }
 
-            if (lineCount % CHUNK_SIZE === 0) {
+            // Throttled progress updates (every 500ms max)
+            const now = Date.now();
+            if (lineCount % CHUNK_SIZE === 0 || now - lastProgressUpdate > PROGRESS_THROTTLE_MS) {
                 const percent = Math.min(99, Math.round((processedSize / totalSize) * 100));
-                parentPort.postMessage({ type: 'progress', progress: percent, status: `Ingesting... (${results.length} records)` });
+                parentPort.postMessage({ type: 'progress', progress: percent, status: `Ingesting... (${recordCount} records)` });
+                lastProgressUpdate = now;
             }
         }
 
-        // 3. Sorting (Time-Ascending)
-        parentPort.postMessage({ type: 'progress', progress: 99, status: 'Sorting data...' });
+        writeStream.end();
+
+        // Wait for stream to finish
+        await new Promise((resolve) => writeStream.on('finish', resolve));
+
+        // 3. Read temp file, sort, deduplicate, and write final cache
+        parentPort.postMessage({ type: 'progress', progress: 99, status: 'Sorting & deduplicating...' });
+        
+        const tempContent = fs.readFileSync(tempFile, 'utf8');
+        let results = tempContent ? JSON.parse(`[${tempContent}]`) : [];
+        
+        // Free temp file memory
+        fs.unlinkSync(tempFile);
+
+        // Sort and deduplicate
         results.sort((a, b) => a.time - b.time);
 
-        // 4. Deduplication
         const uniqueData = [];
         if (results.length > 0) {
             uniqueData.push(results[0]);
@@ -168,14 +198,15 @@ const processFile = async ({ filePath, cacheDir }) => {
             }
         }
 
-        // 5. Caching
+        // Free results array
+        results = null;
+
+        // 4. Final caching
         parentPort.postMessage({ type: 'progress', progress: 100, status: 'Caching...' });
-        if (!fs.existsSync(cacheDir)) {
-            fs.mkdirSync(cacheDir, { recursive: true });
-        }
         fs.writeFileSync(cacheFile, JSON.stringify(uniqueData));
 
-        parentPort.postMessage({ type: 'success', data: uniqueData, fromCache: false });
+        // Return cache file path instead of data to prevent Network Service crash
+        parentPort.postMessage({ type: 'success', cachePath: cacheFile, fromCache: false });
 
     } catch (error) {
         parentPort.postMessage({ type: 'error', error: error.message });

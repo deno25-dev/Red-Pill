@@ -798,8 +798,14 @@ const App: React.FC = () => {
                   unsubscribe();
                   
                   if (result.success) {
-                      rawData = result.data;
-                      debugLog('Perf', `Heavy Lifter Ingested ${rawData.length} records. From Cache: ${result.fromCache}`);
+                      // Read data from cache file to prevent Network Service crash
+                      const cacheResult = await electron.readCache(result.cachePath);
+                      if (cacheResult.success) {
+                          rawData = cacheResult.data;
+                          debugLog('Perf', `Heavy Lifter Ingested ${rawData.length} records. From Cache: ${result.fromCache}`);
+                      } else {
+                          throw new Error(cacheResult.error);
+                      }
                   } else {
                       throw new Error(result.error);
                   }
