@@ -1,7 +1,7 @@
 
-import React, { useMemo, useEffect, useState, useRef, useCallback } from 'react';
-import { FinancialChart } from './Chart';
+import React, { useMemo, useEffect, useState, useRef, useCallback, lazy, Suspense } from 'react';
 import { ReplayControls } from './ReplayControls';
+const FinancialChart = lazy(() => import('./Chart').then(module => ({ default: module.FinancialChart })));
 import { DrawingToolbar } from './DrawingToolbar';
 import { BottomPanel } from './BottomPanel';
 import { LayersPanel } from './LayersPanel';
@@ -456,6 +456,7 @@ const ChartWorkspaceComponent: React.FC<ChartWorkspaceProps> = ({
         {tab.isReplaySelecting && <div className="absolute top-20 left-1/2 -translate-x-1/2 z-30 bg-blue-600 text-white px-4 py-2 rounded shadow-lg text-sm font-bold animate-pulse pointer-events-none">Click on the chart to start {tab.isAdvancedReplayMode ? 'advanced' : ''} replay</div>}
         <div className="flex-1 w-full relative overflow-hidden">
         {(loading || isHydrating) && <div className="absolute inset-0 z-30 flex items-center justify-center bg-[#0f172a]/80 backdrop-blur-sm"><div className="flex flex-col items-center gap-2"><div className="w-8 h-8 border-4 border-blue-500 border-t-transparent rounded-full animate-spin"></div><div className="text-blue-400 font-medium">{isHydrating ? 'Loading Layout...' : 'Processing Data...'}</div></div></div>}
+        <Suspense fallback={<div className="flex-1 flex items-center justify-center bg-[#0f172a]"><div className="flex flex-col items-center gap-2"><div className="w-8 h-8 border-4 border-blue-500 border-t-transparent rounded-full animate-spin"></div><div className="text-blue-400 font-medium">Loading Chart...</div></div></div>}>
         <FinancialChart 
           key={chartComponentKey} 
           id={tab.id} 
@@ -495,6 +496,7 @@ const ChartWorkspaceComponent: React.FC<ChartWorkspaceProps> = ({
           focusTimestamp={focusTimestamp}
           liveTimeRef={liveTimeRef} 
         />
+        </Suspense>
         </div>
         
         <GlobalErrorBoundary errorMessage="Market Data Unavailable" fallback={<div className="flex items-center justify-center gap-2 text-slate-500 text-xs py-4"><span>Market data could not be loaded.</span></div>}>

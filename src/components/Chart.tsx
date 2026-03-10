@@ -1141,20 +1141,4 @@ const FinancialChartComponent: React.FC<ChartProps> = (props) => {
   );
 };
 
-export const FinancialChart = React.memo(FinancialChartComponent, (prev, next) => {
-    // Only re-render if critical props change (Mandate: DOM Exception Fix)
-    // This prevents React from thrashing the DOM during high-frequency updates (Replay/Sync)
-    return (
-        prev.id === next.id &&
-        prev.timeframe === next.timeframe &&
-        prev.data === next.data &&
-        prev.fullData === next.fullData &&
-        prev.activeToolId === next.activeToolId &&
-        prev.config === next.config &&
-        prev.drawings === next.drawings &&
-        prev.selectedDrawingId === next.selectedDrawingId &&
-        prev.isReplaySelecting === next.isReplaySelecting &&
-        prev.isPlaying === next.isPlaying &&
-        prev.isAdvancedReplay === next.isAdvancedReplay
-    );
-});
+export const FinancialChart = React.memo(FinancialChartComponent);

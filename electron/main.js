@@ -7,14 +7,7 @@ const fs = require('fs');
 app.disableHardwareAcceleration();
 console.log('[System] Hardware acceleration disabled for stability');
 
-const { initAssetIndex, refreshAssetIndex, listAssets } = require('./db/assetIndex');
-const { initVault, saveToVault, getFromVault, deleteFromVault, deleteByTypeFromVault, getByIdFromVault } = require('./db/vault');
-const { initExplorerHandlers } = require('./explorer');
-
-let mainWindow;
-let watcher = null;
-
-// --- INTERNAL LIBRARY STORAGE (BOOT CACHE) ---
+let assetIndex, vault, explorer;
 let internalLibraryStorage = [];
 
 // --- ABSOLUTE PATH SOURCE OF TRUTH (Mandate 0.35.3A) ---
@@ -64,11 +57,17 @@ const createWindow = () => {
   const isDev = !app.isPackaged;
 
   console.log("Main Process: Attempting to load Renderer...");
-  if (isDev) {
-    mainWindow.loadURL('http://localhost:5173');
-  } else {
-    mainWindow.loadFile(path.join(app.getAppPath(), 'dist/index.html'));
-  }
+  
+  // Delay window loading to give Vite breathing room
+  const loadWindow = () => {
+    if (isDev) {
+      mainWindow.loadURL('http://localhost:5173');
+    } else {
+      mainWindow.loadFile(path.join(app.getAppPath(), 'dist/index.html'));
+    }
+  };
+  
+  setTimeout(loadWindow, 2000);
   
   // Open DevTools AFTER window finishes loading to prevent protocol errors
   mainWindow.webContents.on('did-finish-load', () => {
@@ -79,8 +78,18 @@ const createWindow = () => {
     setTimeout(() => {
       try {
         const storageRoot = getStorageRoot();
-        initAssetIndex(storageRoot);
-        initVault(storageRoot);
+        const db = require('./db/assetIndex');
+        assetIndex = db;
+        db.initAssetIndex(storageRoot);
+        
+        const vaultModule = require('./db/vault');
+        vault = vaultModule;
+        vault.initVault(storageRoot);
+        
+        const explorerModule = require('./explorer');
+        explorer = explorerModule;
+        explorer.initExplorerHandlers(mainWindow);
+        
         console.log('[System] Background initialization completed');
       } catch (err) {
         console.error('[System] Background initialization failed:', err);
@@ -89,7 +98,6 @@ const createWindow = () => {
   });
   
   mainWindow.focus();
-  initExplorerHandlers(mainWindow);
 };
 
 const validatePath = (filePath) => {
@@ -143,7 +151,8 @@ ipcMain.handle('db:ping', () => "Database Bridge Active");
 
 ipcMain.handle('assets:refresh', async (event, assetList) => {
     try {
-        refreshAssetIndex(assetList);
+        if (!assetIndex) return { success: false, error: 'Module not loaded' };
+        assetIndex.refreshAssetIndex(assetList);
         return { success: true };
     } catch (e) {
         return { success: false, error: e.message };
@@ -152,7 +161,8 @@ ipcMain.handle('assets:refresh', async (event, assetList) => {
 
 ipcMain.handle('assets:list', async () => {
     try {
-        const assets = listAssets();
+        if (!assetIndex) return { success: false, error: 'Module not loaded' };
+        const assets = assetIndex.listAssets();
         return { success: true, data: assets };
     } catch (e) {
         return { success: false, error: e.message };
@@ -462,7 +472,7 @@ ipcMain.handle('storage:nuclear-reset', async () => {
         if (fs.existsSync(dbRoot)) {
             fs.rmSync(dbRoot, { recursive: true, force: true });
         }
-        initAssetIndex(dbRoot);
+        if (assetIndex) assetIndex.initAssetIndex(dbRoot);
         // runBootScan();
         if (mainWindow) mainWindow.reload();
         return { success: true };
@@ -636,33 +646,38 @@ ipcMain.handle('orders:sync', async (event, orders) => {
 // --- LANE 3: VAULT IPC HANDLERS ---
 ipcMain.handle('vault:save', async (event, id, type, content) => {
     try {
-        saveToVault(id, type, content);
+        if (!vault) return { success: false, error: 'Module not loaded' };
+        vault.saveToVault(id, type, content);
         return { success: true };
     } catch (e) { return { success: false, error: e.message }; }
 });
 
 ipcMain.handle('vault:get', async (event, type) => {
     try {
-        return { success: true, data: getFromVault(type) };
+        if (!vault) return { success: false, error: 'Module not loaded' };
+        return { success: true, data: vault.getFromVault(type) };
     } catch (e) { return { success: false, error: e.message }; }
 });
 
 ipcMain.handle('vault:get-by-id', async (event, id) => {
     try {
-        return { success: true, data: getByIdFromVault(id) };
+        if (!vault) return { success: false, error: 'Module not loaded' };
+        return { success: true, data: vault.getByIdFromVault(id) };
     } catch (e) { return { success: false, error: e.message }; }
 });
 
 ipcMain.handle('vault:delete', async (event, id) => {
     try {
-        deleteFromVault(id);
+        if (!vault) return { success: false, error: 'Module not loaded' };
+        vault.deleteFromVault(id);
         return { success: true };
     } catch (e) { return { success: false, error: e.message }; }
 });
 
 ipcMain.handle('vault:delete-by-type', async (event, type) => {
     try {
-        deleteByTypeFromVault(type);
+        if (!vault) return { success: false, error: 'Module not loaded' };
+        vault.deleteByTypeFromVault(type);
         return { success: true };
     } catch (e) { return { success: false, error: e.message }; }
 });
@@ -824,6 +839,21 @@ ipcMain.on('market:toggle', (event, shouldConnect) => {
 
 ipcMain.handle('market:get-initial', async () => {
     return { success: true, data: tickerRegistry };
+});
+
+app.on('render-process-gone', (event, webContents, details) => {
+    console.error('Renderer process crashed:', details.reason);
+    if (details.reason === 'crashed' || details.reason === 'abnormal-exit') {
+        setTimeout(() => {
+            if (mainWindow && !mainWindow.isDestroyed()) {
+                mainWindow.reload();
+            }
+        }, 1000);
+    }
+});
+
+app.on('gpu-process-crashed', (event, killed) => {
+    console.error('GPU process crashed:', killed ? 'killed' : 'crashed');
 });
 
 app.whenReady().then(() => {
