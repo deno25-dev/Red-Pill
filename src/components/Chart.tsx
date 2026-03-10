@@ -447,6 +447,8 @@ const FinancialChartComponent: React.FC<ChartProps> = (props) => {
   const replayMouseX = useRef<number | null>(null); const ignoreRangeChange = useRef(false);
   const isProgrammaticUpdate = useRef(false);
   const rangeDebounceTimeout = useRef<any>(null);
+  const mouseMoveThrottle = useRef<number>(0);
+  const MOUSE_THROTTLE_MS = 30;
   const [showScrollButton, setShowScrollButton] = useState(false);
   const [textInputState, setTextInputState] = useState<TextInputState | null>(null);
   const [reinitCount, setReinitCount] = useState(0);
@@ -812,6 +814,128 @@ const FinancialChartComponent: React.FC<ChartProps> = (props) => {
       } 
   }, [activeToolId, isReplaySelecting, config.showCrosshair]);
 
+  useEffect(() => {
+      const container = chartContainerRef.current;
+      const canvas = canvasRef.current;
+      if (!container || !canvas) return;
+
+      const handleContainerMouseMove = (e: MouseEvent) => {
+          const isDrawing = interactionState.current.isCreating || interactionState.current.isDragging;
+          if (!isDrawing) {
+              const now = Date.now();
+              if (now - mouseMoveThrottle.current < MOUSE_THROTTLE_MS) return;
+              mouseMoveThrottle.current = now;
+          }
+          
+          if (isReplaySelecting) { 
+              const rect = canvas.getBoundingClientRect(); 
+              replayMouseX.current = e.clientX - rect.left; 
+              requestDraw(); 
+              return; 
+          } 
+          if (interactionState.current.isCreating || interactionState.current.isDragging) return; 
+          if (activeToolId !== 'cross' && activeToolId !== 'cursor') return; 
+          
+          const rect = container.getBoundingClientRect(); 
+          const { hitHandle, hitDrawing } = getHitObject(e.clientX - rect.left, e.clientY - rect.top); 
+          
+          if (drawingsPrimitiveRef.current) { 
+              const newHoverId = hitDrawing ? hitDrawing.id : null; 
+              if (drawingsPrimitiveRef.current._hoveredDrawingId !== newHoverId) { 
+                  drawingsPrimitiveRef.current._hoveredDrawingId = newHoverId; 
+                  requestDraw(); 
+              } 
+          } 
+          
+          const isInteractive = (hitHandle || hitDrawing) && !areDrawingsLocked;
+          if (propsRef.current.config.showCrosshair === false) { 
+              document.body.style.cursor = 'crosshair'; 
+              canvas.style.pointerEvents = isInteractive ? 'auto' : 'none'; 
+              return; 
+          } 
+          
+          if (isInteractive) { 
+              if (hitDrawing?.properties.locked) {
+                  document.body.style.cursor = 'not-allowed';
+              } else {
+                  document.body.style.cursor = 'crosshair';
+              }
+              canvas.style.pointerEvents = 'auto'; 
+          } else { 
+              document.body.style.cursor = 'crosshair'; 
+              canvas.style.pointerEvents = 'none'; 
+          } 
+      };
+
+      const handleCanvasMouseMove = (e: MouseEvent) => {
+          const isDrawing = interactionState.current.isCreating || interactionState.current.isDragging;
+          if (!isDrawing) {
+              const now = Date.now();
+              if (now - mouseMoveThrottle.current < MOUSE_THROTTLE_MS) return;
+              mouseMoveThrottle.current = now;
+          }
+          
+          const rect = canvas.getBoundingClientRect(); 
+          const x = e.clientX - rect.left, y = e.clientY - rect.top; 
+          let redraw = false; 
+          if (interactionState.current.isCreating) { 
+              const p = screenToPoint(x, y, activeToolId !== 'brush' && activeToolId !== 'text'); 
+              if (p) { 
+                  if (activeToolId === 'brush') { 
+                      const points = [...interactionState.current.creatingPoints]; 
+                      const lastScreen = pointToScreen(points[points.length - 1]); 
+                      if (Math.hypot(x - lastScreen.x, y - lastScreen.y) > 5 || lastScreen.x === OFF_SCREEN) { 
+                          points.push(p); 
+                          interactionState.current.creatingPoints = points; 
+                          requestAnimationFrame(renderOverlay); 
+                      } 
+                  } else if (!SINGLE_POINT_TOOLS.includes(activeToolId)) { 
+                      const points = [...interactionState.current.creatingPoints]; 
+                      points[interactionState.current.creationStep] = p; 
+                      interactionState.current.creatingPoints = points; 
+                      redraw = true; 
+                  } 
+              } 
+          } else if (interactionState.current.isDragging && interactionState.current.dragDrawingId) { 
+              const d = drawings.find(d => d.id === interactionState.current.dragDrawingId); 
+              if (d && !d.properties.locked) { 
+                  const p = screenToPoint(x, y, interactionState.current.dragHandleIndex !== -1); 
+                  if (p) { 
+                      if (interactionState.current.dragHandleIndex !== -1) { 
+                          const newPoints = [...d.points]; 
+                          newPoints[interactionState.current.dragHandleIndex!] = p; 
+                          onUpdateDrawings(drawings.map(dr => dr.id === d.id ? { ...dr, points: newPoints } : dr)); 
+                          redraw = true; 
+                      } else if (interactionState.current.startPoint && interactionState.current.initialDrawingPoints) { 
+                          const startScreen = interactionState.current.startPoint; 
+                          const dx = x - startScreen.x; 
+                          const dy = y - startScreen.y; 
+                          const newPoints = interactionState.current.initialDrawingPoints.map(pt => { 
+                              const screenPt = pointToScreen(pt); 
+                              if (screenPt.x === OFF_SCREEN) return pt; 
+                              const newScreenX = screenPt.x + dx; 
+                              const newScreenY = screenPt.y + dy; 
+                              const newPt = screenToPoint(newScreenX, newScreenY); 
+                              return newPt || pt; 
+                          }); 
+                          interactionState.current.draggedDrawingPoints = newPoints; 
+                          redraw = true; 
+                      } 
+                  } 
+              } 
+          } 
+          if (redraw) requestDraw(); 
+      };
+
+      container.addEventListener('mousemove', handleContainerMouseMove);
+      canvas.addEventListener('mousemove', handleCanvasMouseMove);
+
+      return () => {
+          container.removeEventListener('mousemove', handleContainerMouseMove);
+          canvas.removeEventListener('mousemove', handleCanvasMouseMove);
+      };
+  }, [activeToolId, areDrawingsLocked, isReplaySelecting, drawings, onUpdateDrawings]);
+
   useEffect(() => { if (!chartRef.current) return; let background: any; if (config.backgroundType === 'gradient') { background = { type: ColorType.VerticalGradient, topColor: config.backgroundTopColor || (config.theme === 'light' ? '#F8FAFC' : '#0f172a'), bottomColor: config.backgroundBottomColor || (config.theme === 'light' ? '#E2E8F0' : '#0f172a'), }; } else if (config.backgroundColor) { background = { type: ColorType.Solid, color: config.backgroundColor, }; } else { background = { type: ColorType.Solid, color: config.theme === 'light' ? '#F8FAFC' : '#0f172a' }; } const textColor = config.theme === 'light' ? '#1E293B' : COLORS.text; let gridColor = 'transparent'; if (config.showGridlines !== false) { gridColor = config.theme === 'light' ? 'rgba(0, 0, 0, 0.05)' : 'rgba(148, 163, 184, 0.1)'; } const borderColor = config.theme === 'light' ? '#CBD5E1' : '#334155'; chartRef.current.applyOptions({ layout: { background, textColor, }, grid: { vertLines: { color: gridColor }, horzLines: { color: gridColor } }, timeScale: { borderColor }, rightPriceScale: { borderColor }, }); const mode = config.priceScaleMode === 'logarithmic' ? PriceScaleMode.Logarithmic : config.priceScaleMode === 'percentage' ? PriceScaleMode.Percentage : PriceScaleMode.Normal; chartRef.current.priceScale('right').applyOptions({ mode, autoScale: config.autoScale !== false, invertScale: !!config.invertScale }); }, [config.theme, config.showGridlines, config.priceScaleMode, config.autoScale, config.backgroundColor, config.backgroundType, config.backgroundTopColor, config.backgroundBottomColor, config.invertScale]);
   useEffect(() => { if (!chartRef.current) return; if (seriesRef.current) { chartRef.current.removeSeries(seriesRef.current as any); seriesRef.current = null; } let newSeries; if (config.chartType === 'line') newSeries = chartRef.current.addSeries(LineSeries, { color: COLORS.line, lineWidth: 2 }); else if (config.chartType === 'area') newSeries = chartRef.current.addSeries(AreaSeries, { lineColor: COLORS.line, topColor: COLORS.areaTop, bottomColor: COLORS.areaBottom, lineWidth: 2 }); else { const upColor = config.upColor || COLORS.bullish; const downColor = config.downColor || COLORS.bearish; const wickUpColor = config.wickUpColor || COLORS.bullish; const wickDownColor = config.wickDownColor || COLORS.bearish; const borderUpColor = config.borderUpColor || upColor; const borderDownColor = config.borderDownColor || downColor; newSeries = chartRef.current.addSeries(CandlestickSeries, { upColor, downColor, borderVisible: true, borderUpColor, borderDownColor, wickUpColor, wickDownColor }); } seriesRef.current = newSeries as ISeriesApi<SeriesType>; newSeries.setData(processedData as any); handleSnapToRecent(true); const primitive = new DrawingsPrimitive(chartRef.current, newSeries, interactionState, currentDefaultProperties, timeframe); const lastCandle = data.length > 0 ? data[data.length - 1] : null; primitive.update(visibleDrawings, timeToIndex, currentDefaultProperties, selectedDrawingId, timeframe, lastCandle ? lastCandle.time : null, data.length - 1, data); register('drawings-primitive', primitive); newSeries.attachPrimitive(primitive); drawingsPrimitiveRef.current = primitive; requestDraw(); }, [config.chartType, config.upColor, config.downColor, config.wickUpColor, config.wickDownColor, config.borderUpColor, config.borderDownColor, reinitCount, handleSnapToRecent]); 
   
@@ -898,54 +1022,16 @@ const FinancialChartComponent: React.FC<ChartProps> = (props) => {
   const renderOverlay = () => { const canvas = canvasRef.current; if (!canvas || !chartRef.current) return; const ctx = canvas.getContext('2d'); if (!ctx) return; const width = chartContainerRef.current?.clientWidth || 0, height = chartContainerRef.current?.clientHeight || 0; ctx.clearRect(0, 0, width, height); if (propsRef.current.isReplaySelecting && replayMouseX.current !== null) { ctx.beginPath(); ctx.strokeStyle = '#ef4444'; ctx.lineWidth = 1; ctx.setLineDash([6, 4]); ctx.moveTo(replayMouseX.current, 0); ctx.lineTo(replayMouseX.current, height); ctx.stroke(); ctx.setLineDash([]); ctx.font = 'bold 12px sans-serif'; ctx.fillStyle = '#ef4444'; ctx.fillText('Start Replay', replayMouseX.current + 5, 20); } const { isCreating, activeToolId, creatingPoints } = interactionState.current; if (isCreating && activeToolId === 'brush' && creatingPoints.length > 1) { const screenPoints = creatingPoints.map(pointToScreen); const props = propsRef.current.currentDefaultProperties; ctx.beginPath(); ctx.strokeStyle = props.color; ctx.lineWidth = props.lineWidth; ctx.lineCap = 'round'; ctx.lineJoin = 'round'; if (props.lineStyle === 'dashed') ctx.setLineDash([10, 10]); else if (props.lineStyle === 'dotted') ctx.setLineDash([3, 6]); else ctx.setLineDash([]); let started = false; for(let i=0; i<screenPoints.length; i++) { const p = screenPoints[i]; if (p.x !== OFF_SCREEN && p.y !== OFF_SCREEN) { if (!started) { ctx.moveTo(p.x, p.y); started = true; } else { ctx.lineTo(p.x, p.y); } } } ctx.stroke(); } };
   const getHitObject = (x: number, y: number) => { let hitHandle: { id: string; index: number } | null = null; let hitDrawing: Drawing | null = null; const { selectedDrawingId } = propsRef.current; const currentVisibleDrawings = visibleDrawingsRef.current; if (selectedDrawingId) { const d = currentVisibleDrawings.find(dr => dr.id === selectedDrawingId); if (d && !d.properties.locked && d.properties.visible !== false) { const screenPoints = d.points.map(pointToScreen); for(let i=0; i<screenPoints.length; i++) { const p = screenPoints[i]; if (p.x !== OFF_SCREEN && Math.hypot(p.x - x, p.y - y) < 8) { return { hitHandle: { id: d.id, index: i }, hitDrawing: d }; } } } } for (let i = currentVisibleDrawings.length - 1; i >= 0; i--) { const d = currentVisibleDrawings[i]; if (d.properties.visible === false) continue; const screenPoints = d.points.map(pointToScreen); if (screenPoints.every(p => p.x === OFF_SCREEN)) continue; let hit = false; if (d.type === 'trend_line' || d.type === 'ray' || d.type === 'arrow_line') { const p1 = screenPoints[0], p2 = screenPoints[1]; if (p1.x !== OFF_SCREEN && p2.x !== OFF_SCREEN && pDistance(x, y, p1.x, p1.y, p2.x, p2.y) < 6) hit = true; } else if (d.type === 'brush') { for (let j = 0; j < screenPoints.length - 1; j++) { const p1 = screenPoints[j], p2 = screenPoints[j+1]; if (p1.x !== OFF_SCREEN && p2.x !== OFF_SCREEN && pDistance(x, y, p1.x, p1.y, p2.x, p2.y) < 6) { hit = true; break; } } } else if (d.type === 'horizontal_line') { if (screenPoints[0]?.y !== OFF_SCREEN && Math.abs(y - screenPoints[0].y) < 6) hit = true; } else if (d.type === 'horizontal_ray') { if (screenPoints[0]?.y !== OFF_SCREEN && screenPoints[0]?.x !== OFF_SCREEN && Math.abs(y - screenPoints[0].y) < 6 && x >= screenPoints[0].x - 10) hit = true; } else if (d.type === 'vertical_line') { if (screenPoints[0]?.x !== OFF_SCREEN && Math.abs(x - screenPoints[0].x) < 6) hit = true; } else if (d.type === 'rectangle' || d.type === 'date_range' || d.type === 'measure') { const minX = Math.min(screenPoints[0].x, screenPoints[1].x), maxX = Math.max(screenPoints[0].x, screenPoints[1].x); const minY = d.type === 'date_range' ? 0 : Math.min(screenPoints[0].y, screenPoints[1].y); const maxY = d.type === 'date_range' ? 10000 : Math.max(screenPoints[0].y, screenPoints[1].y); if (x >= minX && x <= maxX && y >= minY && y <= maxY) { if (d.properties.filled || d.type === 'date_range' || d.type === 'measure') hit = true; else { const tol = 6; if (Math.abs(x - minX) < tol || Math.abs(x - maxX) < tol || Math.abs(y - minY) < tol || Math.abs(y - maxY) < tol) hit = true; } } } else if (d.type === 'triangle' || d.type === 'rotated_rectangle') { if (isPointInPoly(x, y, screenPoints as any)) hit = true; } else if (d.type === 'circle') { if (screenPoints.length >= 2) { const r = Math.hypot(screenPoints[1].x - screenPoints[0].x, screenPoints[1].y - screenPoints[0].y), dist = Math.hypot(x - screenPoints[0].x, y - screenPoints[0].y); if (d.properties.filled ? dist <= r : Math.abs(dist - r) < 6) hit = true; } } else if (d.type === 'text') { const p = screenPoints[0]; if (p?.x !== OFF_SCREEN) { const h = d.properties.fontSize || 14, w = (d.properties.text?.length || 4) * (h * 0.6); if (x >= p.x - 5 && x <= p.x + w && y >= p.y - 5 && y <= p.y + h + 5) hit = true; } } if (hit) { hitDrawing = d; break; } } return { hitHandle, hitDrawing }; };
   
-  const handleContainerMouseMove = (e: React.MouseEvent) => { 
-      if (isReplaySelecting && canvasRef.current) { 
-          const rect = canvasRef.current.getBoundingClientRect(); 
-          replayMouseX.current = e.clientX - rect.left; 
-          requestDraw(); 
-          return; 
-      } 
-      if (interactionState.current.isCreating || interactionState.current.isDragging) return; 
-      if (activeToolId !== 'cross' && activeToolId !== 'cursor') return; 
-      
-      if (chartContainerRef.current && canvasRef.current) { 
-          const rect = chartContainerRef.current.getBoundingClientRect(); 
-          const { hitHandle, hitDrawing } = getHitObject(e.clientX - rect.left, e.clientY - rect.top); 
-          
-          if (drawingsPrimitiveRef.current) { 
-              const newHoverId = hitDrawing ? hitDrawing.id : null; 
-              if (drawingsPrimitiveRef.current._hoveredDrawingId !== newHoverId) { 
-                  drawingsPrimitiveRef.current._hoveredDrawingId = newHoverId; 
-                  requestDraw(); 
-              } 
-          } 
-          
-          // Interaction Logic
-          const isInteractive = (hitHandle || hitDrawing) && !areDrawingsLocked;
-
-          if (propsRef.current.config.showCrosshair === false) { 
-              document.body.style.cursor = 'crosshair'; 
-              canvasRef.current.style.pointerEvents = isInteractive ? 'auto' : 'none'; 
-              return; 
-          } 
-          
-          if (isInteractive) { 
-              // Force Crosshair unless locked
-              if (hitDrawing?.properties.locked) {
-                  document.body.style.cursor = 'not-allowed';
-              } else {
-                  document.body.style.cursor = 'crosshair';
-              }
-              canvasRef.current.style.pointerEvents = 'auto'; 
-          } else { 
-              document.body.style.cursor = 'crosshair'; 
-              canvasRef.current.style.pointerEvents = 'none'; 
-          } 
-      } 
-  };
-
   const handleCanvasMouseDown = (e: React.MouseEvent) => { if (e.button !== 0) return; const rect = canvasRef.current!.getBoundingClientRect(); const x = e.clientX - rect.left, y = e.clientY - rect.top; if (isReplaySelecting) { const p = screenToPoint(x, y, true); if (p && onReplayPointSelect) onReplayPointSelect(p.time); return; } const { hitHandle, hitDrawing } = getHitObject(x, y); const isDrawingTool = !['cross'].includes(activeToolId); if (isDrawingTool) { onActionStart?.(); const p = screenToPoint(x, y, activeToolId !== 'brush' && activeToolId !== 'text'); if (p) { interactionState.current.isCreating = true; if (activeToolId === 'brush' || SINGLE_POINT_TOOLS.includes(activeToolId)) { interactionState.current.creatingPoints = [p]; interactionState.current.creationStep = 0; } else { interactionState.current.creationStep = 1; const points = [p, p]; if (activeToolId === 'triangle' || activeToolId === 'rotated_rectangle') points.push(p); interactionState.current.creatingPoints = points; } } } else if (!areDrawingsLocked) { if (hitHandle) { onActionStart?.(); onSelectDrawing(hitHandle.id, e); interactionState.current.isDragging = true; interactionState.current.dragDrawingId = hitHandle.id; interactionState.current.dragHandleIndex = hitHandle.index; } else if (hitDrawing) { onSelectDrawing(hitDrawing.id, e); if (hitDrawing.properties.locked) return; onActionStart?.(); interactionState.current.isDragging = true; interactionState.current.dragDrawingId = hitDrawing.id; interactionState.current.dragHandleIndex = -1; interactionState.current.startPoint = { x, y }; interactionState.current.initialDrawingPoints = [...hitDrawing.points]; } else onSelectDrawing(null); } requestDraw(); };
-  const handleCanvasMouseMove = (e: React.MouseEvent) => { const rect = canvasRef.current!.getBoundingClientRect(); const x = e.clientX - rect.left, y = e.clientY - rect.top; let redraw = false; if (interactionState.current.isCreating) { const p = screenToPoint(x, y, activeToolId !== 'brush' && activeToolId !== 'text'); if (p) { if (activeToolId === 'brush') { const points = [...interactionState.current.creatingPoints]; const lastScreen = pointToScreen(points[points.length - 1]); if (Math.hypot(x - lastScreen.x, y - lastScreen.y) > 5 || lastScreen.x === OFF_SCREEN) { points.push(p); interactionState.current.creatingPoints = points; requestAnimationFrame(renderOverlay); } } else if (!SINGLE_POINT_TOOLS.includes(activeToolId)) { const points = [...interactionState.current.creatingPoints]; points[interactionState.current.creationStep] = p; interactionState.current.creatingPoints = points; redraw = true; } } } else if (interactionState.current.isDragging && interactionState.current.dragDrawingId) { const d = drawings.find(d => d.id === interactionState.current.dragDrawingId); if (d && !d.properties.locked) { const p = screenToPoint(x, y, interactionState.current.dragHandleIndex !== -1); if (p) { if (interactionState.current.dragHandleIndex !== -1) { const newPoints = [...d.points]; newPoints[interactionState.current.dragHandleIndex!] = p; onUpdateDrawings(drawings.map(dr => dr.id === d.id ? { ...dr, points: newPoints } : dr)); redraw = true; } else if (interactionState.current.startPoint && interactionState.current.initialDrawingPoints) { const startScreen = interactionState.current.startPoint; const dx = x - startScreen.x; const dy = y - startScreen.y; const newPoints = interactionState.current.initialDrawingPoints.map(pt => { const screenPt = pointToScreen(pt); if (screenPt.x === OFF_SCREEN) return pt; const newScreenX = screenPt.x + dx; const newScreenY = screenPt.y + dy; const newPt = screenToPoint(newScreenX, newScreenY); return newPt || pt; }); interactionState.current.draggedDrawingPoints = newPoints; redraw = true; } } } } if (redraw) requestDraw(); handleContainerMouseMove(e); };
+  const handleCanvasMouseMove = (e: React.MouseEvent) => { 
+      const isDrawing = interactionState.current.isCreating || interactionState.current.isDragging;
+      if (!isDrawing) {
+          const now = Date.now();
+          if (now - mouseMoveThrottle.current < MOUSE_THROTTLE_MS) return;
+          mouseMoveThrottle.current = now;
+      }
+      
+      const rect = canvasRef.current!.getBoundingClientRect(); const x = e.clientX - rect.left, y = e.clientY - rect.top; let redraw = false; if (interactionState.current.isCreating) { const p = screenToPoint(x, y, activeToolId !== 'brush' && activeToolId !== 'text'); if (p) { if (activeToolId === 'brush') { const points = [...interactionState.current.creatingPoints]; const lastScreen = pointToScreen(points[points.length - 1]); if (Math.hypot(x - lastScreen.x, y - lastScreen.y) > 5 || lastScreen.x === OFF_SCREEN) { points.push(p); interactionState.current.creatingPoints = points; requestAnimationFrame(renderOverlay); } } else if (!SINGLE_POINT_TOOLS.includes(activeToolId)) { const points = [...interactionState.current.creatingPoints]; points[interactionState.current.creationStep] = p; interactionState.current.creatingPoints = points; redraw = true; } } } else if (interactionState.current.isDragging && interactionState.current.dragDrawingId) { const d = drawings.find(d => d.id === interactionState.current.dragDrawingId); if (d && !d.properties.locked) { const p = screenToPoint(x, y, interactionState.current.dragHandleIndex !== -1); if (p) { if (interactionState.current.dragHandleIndex !== -1) { const newPoints = [...d.points]; newPoints[interactionState.current.dragHandleIndex!] = p; onUpdateDrawings(drawings.map(dr => dr.id === d.id ? { ...dr, points: newPoints } : dr)); redraw = true; } else if (interactionState.current.startPoint && interactionState.current.initialDrawingPoints) { const startScreen = interactionState.current.startPoint; const dx = x - startScreen.x; const dy = y - startScreen.y; const newPoints = interactionState.current.initialDrawingPoints.map(pt => { const screenPt = pointToScreen(pt); if (screenPt.x === OFF_SCREEN) return pt; const newScreenX = screenPt.x + dx; const newScreenY = screenPt.y + dy; const newPt = screenToPoint(newScreenX, newScreenY); return newPt || pt; }); interactionState.current.draggedDrawingPoints = newPoints; redraw = true; } } } } if (redraw) requestDraw(); handleContainerMouseMove(e); };
   const handleCanvasMouseUp = (e: React.MouseEvent) => { if (interactionState.current.isCreating) { if (activeToolId === 'brush') { const points = smoothPoints(interactionState.current.creatingPoints, 1); if (points.length > 2) { const newDrawing: Drawing = { id: crypto.randomUUID(), type: 'brush', points, properties: currentDefaultProperties, creationTimeframe: timeframe as Timeframe, folderId: null }; onUpdateDrawings([...drawings, newDrawing]); onToolComplete(); } interactionState.current.isCreating = false; interactionState.current.creatingPoints = []; } else if (SINGLE_POINT_TOOLS.includes(activeToolId)) { const p = interactionState.current.creatingPoints[0]; if (p) { const newDrawing: Drawing = { id: crypto.randomUUID(), type: activeToolId, points: [p], properties: currentDefaultProperties, creationTimeframe: timeframe as Timeframe, folderId: null }; onUpdateDrawings([...drawings, newDrawing]); onToolComplete(); if (activeToolId === 'text') { setTextInputState({ visible: true, x: e.clientX, y: e.clientY, text: currentDefaultProperties.text || 'Text', point: p }); onSelectDrawing(newDrawing.id); } } interactionState.current.isCreating = false; interactionState.current.creatingPoints = []; } else { interactionState.current.creationStep++; const requiredSteps = (activeToolId === 'triangle' || activeToolId === 'rotated_rectangle') ? 3 : 2; if (interactionState.current.creationStep >= requiredSteps) { const points = interactionState.current.creatingPoints; const newDrawing: Drawing = { id: crypto.randomUUID(), type: activeToolId, points, properties: currentDefaultProperties, creationTimeframe: timeframe as Timeframe, folderId: null }; onUpdateDrawings([...drawings, newDrawing]); onToolComplete(); interactionState.current.isCreating = false; interactionState.current.creatingPoints = []; } else { interactionState.current.creatingPoints.push(interactionState.current.creatingPoints[interactionState.current.creatingPoints.length-1]); } } onActionStart?.(); } else if (interactionState.current.isDragging) { if (interactionState.current.draggedDrawingPoints && interactionState.current.dragDrawingId) { const d = drawings.find(dr => dr.id === interactionState.current.dragDrawingId); if (d) { const updatedDrawing = { ...d, points: interactionState.current.draggedDrawingPoints }; onUpdateDrawings(drawings.map(dr => dr.id === d.id ? updatedDrawing : dr)); } } interactionState.current.isDragging = false; interactionState.current.dragDrawingId = null; interactionState.current.dragHandleIndex = null; interactionState.current.draggedDrawingPoints = null; interactionState.current.initialDrawingPoints = null; onActionStart?.(); } requestDraw(); };
   const handleTextSubmit = async (e?: React.FormEvent) => { e?.preventDefault(); const stateSnapshot = { ...textInputState }; setTextInputState(null); if (stateSnapshot && stateSnapshot.point && selectedDrawingId) { const d = drawings.find(dr => dr.id === selectedDrawingId); if (d) { const newDrawings = drawings.map(dr => dr.id === selectedDrawingId ? { ...dr, properties: { ...dr.properties, text: stateSnapshot.text } } : dr); onUpdateDrawings(newDrawings); onActionStart?.(); } } };
 
@@ -953,7 +1039,6 @@ const FinancialChartComponent: React.FC<ChartProps> = (props) => {
     <div 
       className="relative w-full h-full trading-chart-container" 
       onContextMenu={(e) => e.preventDefault()}
-      onMouseMove={handleContainerMouseMove}
     >
       <div 
         ref={chartContainerRef} 
@@ -965,7 +1050,6 @@ const FinancialChartComponent: React.FC<ChartProps> = (props) => {
         className="absolute top-0 left-0 w-full h-full z-10 outline-none"
         tabIndex={0}
         onMouseDown={handleCanvasMouseDown}
-        onMouseMove={handleCanvasMouseMove}
         onMouseUp={handleCanvasMouseUp}
       />
       
