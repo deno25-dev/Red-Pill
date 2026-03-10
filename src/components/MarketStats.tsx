@@ -121,6 +121,18 @@ export const RecentMarketDataPanel: React.FC<StatsPanelProps> = ({ currentSymbol
     }
   }, [isOpen]);
 
+  // Toggle market stream on mount/unmount (On-Demand WebSocket)
+  useEffect(() => {
+    const electron = (window as any).electronAPI;
+    if (electron && electron.toggleMarketStream) {
+        electron.toggleMarketStream(true);
+        
+        return () => {
+            electron.toggleMarketStream(false);
+        };
+    }
+  }, []);
+
   const displayTickers = useMemo(() => {
     if (!tickers) return [];
     

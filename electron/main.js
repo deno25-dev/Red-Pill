@@ -1,5 +1,6 @@
 const { app, BrowserWindow, ipcMain, dialog, shell } = require('electron');
 const { Worker } = require('worker_threads');
+const WebSocket = require('ws');
 const path = require('path');
 const fs = require('fs');
 
@@ -666,14 +667,13 @@ ipcMain.handle('vault:delete-by-type', async (event, type) => {
     } catch (e) { return { success: false, error: e.message }; }
 });
 
-// --- LANE 4: BINANCE WEBSOCKET STREAMING (The Heartbeat) ---
-const WebSocket = require('ws');
+// --- LANE 4: ON-DEMAND BINANCE WEBSOCKET STREAMING ---
 
 let binanceWs = null;
 let tickerRegistry = {};
 let lastSentSnapshot = '';
 let marketBroadcastInterval = null;
-let isMarketPanelVisible = false;
+let isStreamActive = false;
 
 const DEFAULT_SYMBOLS = [
     'BTCUSDT', 'ETHUSDT', 'SOLUSDT', 'BNBUSDT', 'XRPUSDT',
@@ -692,69 +692,75 @@ const activeSymbols = new Set(DEFAULT_SYMBOLS);
 
 const initBinanceWebSocket = () => {
     if (binanceWs) {
-        binanceWs.close();
+        try {
+            binanceWs.terminate();
+        } catch (e) {
+            console.error('[Lane 4] Error terminating existing WebSocket:', e);
+        }
+        binanceWs = null;
     }
 
     console.log('[Lane 4] Connecting to Binance WebSocket (miniTicker stream)...');
     
-    // Use !miniTicker@arr for all symbols in one stream
-    binanceWs = new WebSocket('wss://stream.binance.com:9443/ws/!miniTicker@arr');
+    try {
+        binanceWs = new WebSocket('wss://stream.binance.com:9443/ws/!miniTicker@arr');
 
-    binanceWs.on('open', () => {
-        console.log('[Lane 4] WebSocket connected - receiving miniTicker stream');
-    });
+        binanceWs.on('open', () => {
+            console.log('[Lane 4] WebSocket connected - receiving miniTicker stream');
+        });
 
-    binanceWs.on('message', (data) => {
-        try {
-            const messages = JSON.parse(data);
-            
-            if (!Array.isArray(messages)) return;
-
-            for (const msg of messages) {
-                if (!msg.s || !msg.s.endsWith('USDT')) continue;
-                if (!activeSymbols.has(msg.s)) continue;
+        binanceWs.on('message', (data) => {
+            try {
+                const messages = JSON.parse(data);
                 
-                tickerRegistry[msg.s] = {
-                    symbol: msg.s,
-                    lastPrice: msg.c,
-                    priceChange: msg.p,
-                    priceChangePercent: msg.P,
-                    highPrice: msg.h,
-                    lowPrice: msg.l,
-                    volume: msg.v,
-                    quoteVolume: msg.q
-                };
+                if (!Array.isArray(messages)) return;
+
+                for (const msg of messages) {
+                    if (!msg.s || !msg.s.endsWith('USDT')) continue;
+                    if (!activeSymbols.has(msg.s)) continue;
+                    
+                    tickerRegistry[msg.s] = {
+                        symbol: msg.s,
+                        lastPrice: msg.c,
+                        priceChange: msg.p,
+                        priceChangePercent: msg.P,
+                        highPrice: msg.h,
+                        lowPrice: msg.l,
+                        volume: msg.v,
+                        quoteVolume: msg.q
+                    };
+                }
+            } catch (e) {
+                console.error('[Lane 4] Error parsing WebSocket message:', e);
             }
-        } catch (e) {
-        }
-    });
+        });
 
-    binanceWs.on('error', (err) => {
-        console.error('[Lane 4] WebSocket error:', err.message);
-    });
+        binanceWs.on('error', (err) => {
+            console.error('[Lane 4] WebSocket error:', err.message);
+        });
 
-    binanceWs.on('close', () => {
-        console.log('[Lane 4] WebSocket closed, reconnecting in 3s...');
-        setTimeout(initBinanceWebSocket, 3000);
-    });
+        binanceWs.on('close', () => {
+            console.log('[Lane 4] WebSocket closed, reconnecting in 3s...');
+            if (isStreamActive) {
+                setTimeout(initBinanceWebSocket, 3000);
+            }
+        });
+    } catch (err) {
+        console.error('[Lane 4] Failed to initialize WebSocket:', err);
+    }
 };
 
-// Throttled broadcast - check for changes and send every 250ms
 const startMarketBroadcast = () => {
     if (marketBroadcastInterval) return;
     
     marketBroadcastInterval = setInterval(() => {
-        // Skip if panel is not visible (performance optimization)
-        if (!isMarketPanelVisible) return;
+        if (!isStreamActive) return;
         
-        // Skip if no data
         const keys = Object.keys(tickerRegistry);
         if (keys.length === 0) return;
 
-        // Create snapshot and check if changed
         const snapshot = JSON.stringify(tickerRegistry);
         
-        // Only send if data has changed
         if (snapshot !== lastSentSnapshot) {
             lastSentSnapshot = snapshot;
             
@@ -765,32 +771,66 @@ const startMarketBroadcast = () => {
     }, 500);
 };
 
-// IPC to toggle market panel visibility
-ipcMain.on('market:set-visible', (event, visible) => {
-    isMarketPanelVisible = visible;
-    console.log(`[Lane 4] Market panel visibility: ${visible}`);
+const stopMarketBroadcast = () => {
+    if (marketBroadcastInterval) {
+        clearInterval(marketBroadcastInterval);
+        marketBroadcastInterval = null;
+    }
+};
+
+const startMarketStream = () => {
+    if (isStreamActive) {
+        console.log('[Lane 4] Market stream already active');
+        return;
+    }
+    
+    try {
+        isStreamActive = true;
+        initBinanceWebSocket();
+        startMarketBroadcast();
+        console.log('[Lane 4] Market stream started (on-demand)');
+    } catch (err) {
+        console.error('[Lane 4] Failed to start market stream:', err);
+        isStreamActive = false;
+    }
+};
+
+const stopMarketStream = () => {
+    try {
+        isStreamActive = false;
+        
+        if (binanceWs) {
+            binanceWs.terminate();
+            binanceWs = null;
+        }
+        
+        stopMarketBroadcast();
+        tickerRegistry = {};
+        lastSentSnapshot = '';
+        
+        console.log('[Lane 4] Market stream stopped');
+    } catch (err) {
+        console.error('[Lane 4] Error stopping market stream:', err);
+    }
+};
+
+ipcMain.on('market:toggle', (event, shouldConnect) => {
+    if (shouldConnect) {
+        startMarketStream();
+    } else {
+        stopMarketStream();
+    }
 });
 
-// Initial broadcast trigger
 ipcMain.handle('market:get-initial', async () => {
     return { success: true, data: tickerRegistry };
 });
 
-// Start WebSocket after window loads (deferred 3s to unblock startup)
 app.whenReady().then(() => {
     createWindow();
-    
-    mainWindow.webContents.on('did-finish-load', () => {
-        setTimeout(() => {
-            initBinanceWebSocket();
-            startMarketBroadcast();
-            console.log('[Lane 4] WebSocket initialized after deferral');
-        }, 3000);
-    });
 });
 
 app.on('window-all-closed', () => { 
-    if (binanceWs) binanceWs.close();
-    if (marketBroadcastInterval) clearInterval(marketBroadcastInterval);
+    stopMarketStream();
     if (process.platform !== 'darwin') app.quit(); 
 });

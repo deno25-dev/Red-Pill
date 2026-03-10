@@ -150,6 +150,7 @@ contextBridge.exposeInMainWorld('electronAPI', {
         ipcRenderer.on(channel, subscription);
         return () => ipcRenderer.removeListener(channel, subscription);
     },
+    toggleMarketStream: (active) => ipcRenderer.send('market:toggle', active),
     setMarketPanelVisible: (visible) => ipcRenderer.send('market:set-visible', visible),
     marketGetInitial: () => ipcRenderer.invoke('market:get-initial'),
 });
