@@ -19,6 +19,7 @@ const DEFAULT_SYMBOLS = [
 ];
 
 const STORAGE_KEY = 'redpill_market_symbols';
+const THROTTLE_MS = 100;
 
 export const useMarketPrices = (userSymbol?: string) => {
   const isConnected = useOnlineStatus();
@@ -37,11 +38,30 @@ export const useMarketPrices = (userSymbol?: string) => {
   const [isSyncing] = useState(false);
   const [isSettling, setIsSettling] = useState(true);
   const hasInitialData = useRef(false);
+  
+  const pendingUpdateRef = useRef<Record<string, LiveTicker> | null>(null);
+  const rafIdRef = useRef<number | null>(null);
+  const lastUpdateTimeRef = useRef<number>(0);
 
   const getElectronAPI = () => {
     const api = (window as any).electronAPI;
     return api && api.onMarketUpdate ? api : null;
   };
+
+  const flushPendingUpdate = useCallback(() => {
+    if (!pendingUpdateRef.current) return;
+    
+    const symbolList = Object.keys(pendingUpdateRef.current).map(key => pendingUpdateRef.current![key]);
+    setTickers(symbolList);
+    setLastUpdated(Date.now());
+    pendingUpdateRef.current = null;
+    rafIdRef.current = null;
+    
+    if (!hasInitialData.current && symbolList.length > 0) {
+        hasInitialData.current = true;
+        setIsSettling(false);
+    }
+  }, []);
 
   useEffect(() => {
     const electron = getElectronAPI();
@@ -63,21 +83,32 @@ export const useMarketPrices = (userSymbol?: string) => {
         }
     });
 
-    const unsubscribe = electron.onMarketUpdate((data: Record<string, LiveTicker>) => {
-        const symbolList = Object.keys(data).map(key => data[key]);
-        setTickers(symbolList);
-        setLastUpdated(Date.now());
+    let unsubscribe: (() => void) | undefined;
+    
+    const handleUpdate = (data: Record<string, LiveTicker>) => {
+        pendingUpdateRef.current = data;
         
-        if (!hasInitialData.current && symbolList.length > 0) {
-            hasInitialData.current = true;
-            setIsSettling(false);
+        const now = performance.now();
+        if (now - lastUpdateTimeRef.current >= THROTTLE_MS) {
+            lastUpdateTimeRef.current = now;
+            if (rafIdRef.current) {
+                cancelAnimationFrame(rafIdRef.current);
+            }
+            rafIdRef.current = requestAnimationFrame(flushPendingUpdate);
         }
-    });
+    };
+    
+    unsubscribe = electron.onMarketUpdate(handleUpdate);
 
     return () => {
-        unsubscribe();
+        if (unsubscribe) {
+            unsubscribe();
+        }
+        if (rafIdRef.current) {
+            cancelAnimationFrame(rafIdRef.current);
+        }
     };
-  }, []);
+  }, [flushPendingUpdate]);
 
   const addSymbol = useCallback((input: string) => {
       const normalized = input.trim().replace(/[^a-zA-Z0-9]/g, '').toUpperCase();

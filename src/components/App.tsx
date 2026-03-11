@@ -300,6 +300,12 @@ const App: React.FC = () => {
     return tabs.find(t => t.id === activeTabId) || tabs[0];
   }, [tabs, activeTabId]);
 
+  const tabVaultMap = useMemo(() => tabVault.current, [tabs, activeTabId]);
+  
+  const activeTabDrawings = useMemo(() => activeTab?.drawings || [], [activeTab?.drawings]);
+  const activeTabFolders = useMemo(() => activeTab?.folders || [], [activeTab?.folders]);
+  const activeTabConfig = useMemo(() => activeTab?.config, [activeTab?.config]);
+
   // Global Theme Controller
   useEffect(() => {
     const theme = activeTab?.config?.theme || 'dark';
@@ -430,9 +436,9 @@ const App: React.FC = () => {
   const { isHydrating } = useSymbolPersistence({
       symbol: activeSourceId,
       onStateLoaded: handleStateLoaded,
-      drawings: activeTab?.drawings || [],
-      folders: activeTab?.folders || [],
-      config: activeTab?.config,
+      drawings: activeTabDrawings,
+      folders: activeTabFolders,
+      config: activeTabConfig,
       visibleRange: tabVault.current.get(activeTab?.id)?.visibleRange || null,
       isReplayActive: activeTab?.isReplayPlaying || false
   });

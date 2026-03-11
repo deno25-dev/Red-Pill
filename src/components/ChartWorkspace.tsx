@@ -395,6 +395,10 @@ const ChartWorkspaceComponent: React.FC<ChartWorkspaceProps> = ({
       return tab.drawings.every((d: Drawing) => !(d.properties.visible ?? true));
   }, [tab]);
 
+  const chartConfig = useMemo(() => tab.config, [tab.config]);
+  const chartTimeframe = useMemo(() => tab.timeframe, [tab.timeframe]);
+  const chartDrawings = useMemo(() => drawings, [drawings]);
+
   return (
     <div ref={workspaceRef} className="flex-1 flex flex-col relative min-w-0 h-full bg-[#0f172a]">
         {/* Header */}
@@ -462,10 +466,10 @@ const ChartWorkspaceComponent: React.FC<ChartWorkspaceProps> = ({
           id={tab.id} 
           data={displayedData} 
           smaData={smaData} 
-          config={tab.config} 
-          timeframe={tab.timeframe} 
+          config={chartConfig} 
+          timeframe={chartTimeframe} 
           onConfigChange={(newConfig: any) => updateTab({ config: newConfig })} 
-          drawings={drawings} 
+          drawings={chartDrawings} 
           onUpdateDrawings={onUpdateDrawings} 
           activeToolId={activeToolId || 'cross'} 
           onToolComplete={handleToolComplete} 
